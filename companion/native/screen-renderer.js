@@ -22,8 +22,10 @@
   }
   async function cancel(item,error){
     cleanup(item);
-    try{await call('stop',{id:item.id});}catch{}
-    if(error)$('feedback').textContent=error.message||'Screen capture stopped.';
+    const reason=error?String(error.name||'Error')+': '+String(error.message||'Screen capture failed'):'Screen capture stopped.';
+    if(error)console.warn('Companion screen capture: '+reason);
+    try{await call('stop',{id:item.id,reason:reason.slice(0,240)});}catch{}
+    if(error)$('feedback').textContent=reason;
   }
   function waitFrame(video){
     return new Promise((resolve,reject)=>{
@@ -92,11 +94,15 @@
     try{
       // Must happen on the explicit local user gesture, not a poll or IPC
       // event. The main process never grants audio in this handler.
-      const stream=await navigator.mediaDevices.getDisplayMedia({video:{width:{max:1280},height:{max:720},frameRate:{max:15}},audio:false});
+      const stream=await navigator.mediaDevices.getDisplayMedia({video:true,audio:false});
       if(current!==item||item.canceled){stream.getTracks().forEach(t=>t.stop());return;}
       item.stream=stream;
       const track=stream.getVideoTracks()[0];
       if(stream.getAudioTracks().length||stream.getVideoTracks().length!==1||!track)throw new Error('Unexpected screen media tracks');
+      // Some Windows capture drivers reject display-media constraints at
+      // acquisition. Apply the bounds only after the approved source exists.
+      if(item.mode==='record')await track.applyConstraints({width:{max:1280},height:{max:720},frameRate:{max:15}});
+      if(current!==item||item.canceled)return;
       track.addEventListener('ended',()=>cancel(item,new Error('Display capture ended')),{once:true});
       track.addEventListener('mute',()=>cancel(item,new Error('Display capture interrupted')),{once:true});
       item.video.muted=true;item.video.srcObject=stream;await item.video.play();await waitFrame(item.video);

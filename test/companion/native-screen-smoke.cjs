@@ -21,7 +21,7 @@ async function until(check,timeout=15000){
   let desktop;
   try{
     desktop=await _electron.launch({executablePath:require('electron'),args:[path.resolve(__dirname,'../../companion/native')]});
-    const host=await desktop.firstWindow();await host.getByText('Ready',{exact:true}).waitFor();
+    const host=await desktop.firstWindow();host.on('console',message=>{if(message.text().startsWith('Companion screen capture:'))console.log(message.text());});await host.getByText('Ready',{exact:true}).waitFor();
     // Only the native folder chooser is stubbed to pick this isolated temporary
     // destination. Capture permissions, source matching, data and UI use the
     // actual production path.

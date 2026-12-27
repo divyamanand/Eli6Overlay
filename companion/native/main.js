@@ -321,18 +321,24 @@ function screenPermission(contents,permission,details){
 async function grantScreen(request,callback){
   let reservation=null;
   try{
-    if(!screenAvailable||!request.userGesture||!request.videoRequested||request.audioRequested||!trustedScreenFrame(request.frame))throw new Error();
+    if(!screenAvailable||!trustedScreenFrame(request.frame))throw new Error('Untrusted display request');
+    if(!request.userGesture)throw new Error('A direct local Start gesture is required');
+    if(!request.videoRequested||request.audioRequested)throw new Error('Display video only is permitted');
     const armed=screenCapture.hostStatus();
-    if(armed?.state!=='armed')throw new Error();
+    if(armed?.state!=='armed')throw new Error('No locally prepared display');
     reservation=screenCapture.reserve(armed.id);
     // Enumerate source identifiers only; no other monitor thumbnails.
     const sources=await desktopCapturer.getSources({types:['screen'],thumbnailSize:{width:0,height:0},fetchWindowIcons:false});
     const matching=sources.filter(s=>s.display_id===reservation.displayId);
     const active=screenCapture.hostStatus();
-    if(matching.length!==1||active?.id!==reservation.id||active.state!=='starting'||!trustedScreenFrame(request.frame))throw new Error();
+    if(matching.length!==1)throw new Error('Selected display could not be identified');
+    if(active?.id!==reservation.id||active.state!=='starting'||!trustedScreenFrame(request.frame))throw new Error('Display approval changed');
     callback({video:matching[0]});
-  }catch{
-    if(reservation&&screenCapture.hostStatus()?.id===reservation.id)screenCapture.stop(reservation.scopeId,'Display capture was denied or unavailable.');
+  }catch(error){
+    if(trustedScreenFrame(request.frame)){
+      const active=screenCapture.hostStatus();
+      if(active&&(!reservation||active.id===reservation.id))screenCapture.stop(active.scopeId,'Display capture denied: '+error.message);
+    }
     callback({});
   }
 }
@@ -344,7 +350,10 @@ async function screenAction(action,body){
     case 'activate':return screenCapture.activate(body.id);
     case 'frame':return screenCapture.publish(body.id,body.data);
     case 'complete':return await screenCapture.complete(body.id,body.data);
-    case 'stop':return screenCapture.stop(state.scopeId);
+    case 'stop':{
+      const reason=typeof body.reason==='string'?body.reason.replace(/[\x00-\x1f\x7f]/g,' ').slice(0,240):'Screen capture stopped.';
+      return screenCapture.stop(state.scopeId,reason);
+    }
     default:throw new Error('Unknown local screen action');
   }
 }
