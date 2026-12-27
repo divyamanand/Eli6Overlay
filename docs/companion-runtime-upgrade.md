@@ -4,7 +4,9 @@ The separate Companion Host is now pinned to Electron 45.8.2, a supported
 stable release on 27 December 2026. See https://releases.electronjs.org/ and
 https://www.electronjs.org/docs/latest/breaking-changes. The original overlay
 is unchanged and is excluded from the package. Runtime mismatch fails closed;
-the build verifies the distribution version before staging any files.
+the build verifies the distribution version before staging any files. Electron
+42+ downloads the binary on demand: CI explicitly runs the pinned Electron
+package installation script before building or launching any native tests.
 
 Electron 45 separates display-capture permission from camera or microphone
 permission. The host permits only a video-only display preflight during the

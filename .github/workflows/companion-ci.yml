@@ -81,6 +81,7 @@ jobs:
           $PSNativeCommandUseErrorActionPreference = $true
           $version = node -p "require('./companion/runtime').ELECTRON_VERSION"
           npm install --prefix "$env:RUNNER_TEMP/companion-native" --no-save --no-package-lock "electron@$version" playwright@1.62.1
+          node "$env:RUNNER_TEMP/companion-native/node_modules/electron/install.js"
       - name: Windows Electron shared notes and audio approval smoke test
         shell: pwsh
         run: |
@@ -130,6 +131,7 @@ jobs:
           $PSNativeCommandUseErrorActionPreference = $true
           $version = node -p "require('./companion/runtime').ELECTRON_VERSION"
           npm install --prefix "$env:RUNNER_TEMP/companion-screen" --no-save --no-package-lock "electron@$version" playwright@1.62.1
+          node "$env:RUNNER_TEMP/companion-screen/node_modules/electron/install.js"
       - name: Windows actual display capture and encoder with synthetic desktop
         shell: pwsh
         run: |
@@ -154,6 +156,7 @@ jobs:
           $PSNativeCommandUseErrorActionPreference = $true
           $version = node -p "require('./companion/runtime').ELECTRON_VERSION"
           npm install --prefix "$env:RUNNER_TEMP/companion-pack-deps" --no-save --no-package-lock "electron@$version" playwright@1.62.1
+          node "$env:RUNNER_TEMP/companion-pack-deps/node_modules/electron/install.js"
       - name: Build unsigned Windows preview installer and portable ZIP
         shell: pwsh
         run: |

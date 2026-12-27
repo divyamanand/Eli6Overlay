@@ -85,6 +85,7 @@ On Windows x64 with Node 24, .NET SDK 8 and Inno Setup 6, from the repo root:
 
     $version = node -p "require('./companion/runtime').ELECTRON_VERSION"
     npm install --prefix "$env:TEMP/companion-pack-deps" --no-save --no-package-lock "electron@$version"
+    node "$env:TEMP/companion-pack-deps/node_modules/electron/install.js"
     .\companion\packaging\build-windows.ps1 -ElectronDist "$env:TEMP/companion-pack-deps/node_modules/electron/dist" -WorkDir "$env:TEMP/companion-pack-work" -OutputDir "$env:TEMP/companion-pack-out"
 
 Use clean, unused WorkDir and OutputDir paths. The package uses the project MIT
