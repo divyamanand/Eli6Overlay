@@ -295,6 +295,7 @@ function controllerRender(state) {
   renderLive(state.liveAudio||[]);
   $('transcript-panel').hidden=!state.transcriptAvailable;
   renderTranscript(state.transcriptShare);
+  window.screenController.render(state.screenAvailable,state.screenCapture,state.screenShare,token);
   const existing = [...state.pending,...state.approved];
   for (const button of $('source-list').querySelectorAll('button')) {
     button.disabled=existing.some(item=>item.source===button.dataset.source && item.mode===button.dataset.mode);
@@ -310,7 +311,7 @@ function controllerRender(state) {
 }
 
 function controllerReset() {
-  clearReceivedAudio();currentAudioShare=null;clearLive();clearTranscript();
+  clearReceivedAudio();currentAudioShare=null;clearLive();clearTranscript();window.screenController.reset();
   epoch++; token=null;notesDirty=false;notesRevision=null;notesRequestId=null;
   if($('notes-panel')){$('notes-panel').hidden=true;$('notes-text').value='';}
   $('controller-login').hidden=false; $('controller-dashboard').hidden=true; $('action-area').hidden=true;
@@ -356,7 +357,7 @@ if (role==='host') {
   $('audio-receive').addEventListener('click',receiveAudio);
   $('transcript-receive').addEventListener('click',()=>run(receiveTranscript));
   $('transcript-copy').addEventListener('click',copyTranscript);
-  window.addEventListener('pagehide',()=>{clearReceivedAudio();clearLive();clearTranscript();});
+  window.addEventListener('pagehide',()=>{clearReceivedAudio();clearLive();clearTranscript();window.screenController.reset();});
   for (const [source,actions] of Object.entries(modes)) {
     const card=document.createElement('div'); card.className='source-card';card.dataset.sourceCard=source;
     if(source==='notes')card.hidden=true;

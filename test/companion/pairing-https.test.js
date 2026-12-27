@@ -187,3 +187,31 @@ test('explicit local transcript share over strict private HTTPS',{timeout:30000}
   assert.equal(received.json.data.text,result.text);
   assert.equal((await request(f.url,'/api/controller/transcript-receive',{body:{id:offer.id},token,ca})).status,400);
 });
+
+test('screen preview and explicit screenshot download through strict private HTTPS',{timeout:30000},async t=>{
+  if(spawnSync('openssl',['version'],{stdio:'ignore'}).status!==0)return t.skip('OpenSSL CLI required');
+  const {JPEG}=require('./screen-test-media');
+  const tls=await certificates(t),ca=await fs.readFile(tls.ca);
+  const f=await exportFixture(t,{fixtureName:'screen-host-fixture.js',env:{TEST_TLS_CERT:tls.cert,TEST_TLS_KEY:tls.key}});
+  const {code}=await f.local('invite');
+  const claimed=await request(f.url,'/api/controller/claim',{body:{code,deviceName:'TLS screen controller'},ca});
+  const token=claimed.json.data.token,pair=await f.local('approve-pair');
+  const action=async(mode)=>{
+    const scope=(await request(f.url,'/api/controller/request',{body:{source:'screen',mode},token,ca})).json.data;
+    await f.local('approve-scope',{scopeId:scope.id});
+    const armed=await f.local('arm',{scopeId:scope.id,controllerId:pair.id,mode});
+    await f.local('start',{captureId:armed.id});return armed;
+  };
+  const preview=await action('preview');
+  await assert.rejects(request(f.url,'/api/controller/screen-frame',{body:{id:preview.id},token}),/certificate|unable to verify/i);
+  const frame=await request(f.url,'/api/controller/screen-frame',{body:{id:preview.id},token,ca});
+  assert.equal(frame.status,200);assert.deepEqual(frame.bytes,JPEG);
+  await f.local('stop-scope',{scopeId:preview.scopeId});
+  assert.equal((await request(f.url,'/api/controller/screen-frame',{body:{id:preview.id},token,ca})).status,400);
+  const shot=await action('screenshot');
+  const saved=await f.local('complete',{captureId:shot.id,format:'jpg'});
+  const offered=await f.local('offer',{recordingId:saved.id,controllerId:pair.id});
+  const fetched=await request(f.url,'/api/controller/screen-download',{body:{id:offered.id},token,ca});
+  assert.equal(fetched.status,200);assert.deepEqual(fetched.bytes,JPEG);
+  assert.equal((await request(f.url,'/api/controller/screen-download',{body:{id:offered.id},token,ca})).status,400);
+});

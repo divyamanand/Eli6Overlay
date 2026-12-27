@@ -1,9 +1,10 @@
 'use strict';
 const $=id=>document.getElementById(id);
 const labels={'system-audio':'System audio',microphone:'Microphone',screen:'Screen',notes:'Shared notes'};
-let busy=false,polling=false,invitation=null,generation=0,shareId=null,transcriptShareId=null;
+let busy=false,polling=false,invitation=null,generation=0,shareId=null,transcriptShareId=null,screenShareId=null;
 const audioSource=r=>['microphone','system-audio'].includes(r.source)&&r.mode==='record';
 const listenSource=r=>['microphone','system-audio'].includes(r.source)&&r.mode==='listen';
+const screenSource=r=>r.source==='screen';
 const transcribeSource=r=>['microphone','system-audio'].includes(r.source)&&r.mode==='transcribe';
 function button(label,action,id,style='',extra={}){
   const b=document.createElement('button');b.type='button';b.textContent=label;b.className=style;
@@ -15,14 +16,28 @@ function list(target,rows,actions,empty,details=null){
   for(const r of rows){
     const item=document.createElement('div');item.className='row';
     const title=document.createElement('strong');title.textContent=r.deviceName||labels[r.source]||r.source;
-    const detail=document.createElement('p');detail.className='sub';detail.textContent=r.deviceName?(r.peerAddress||'Local peer'):(details?details(r):r.source==='notes'?'Edit this shared notes window only':audioSource(r)?'Record audio on the host after local Start':listenSource(r)?'Live audio requires local Enable and an explicit listener action':transcribeSource(r)?'Transcribe a completed WAV locally':r.mode+' · simulation only');
+    const detail=document.createElement('p');detail.className='sub';detail.textContent=r.deviceName?(r.peerAddress||'Local peer'):(details?details(r):r.source==='notes'?'Edit this shared notes window only':audioSource(r)?'Record audio on the host after local Start':listenSource(r)?'Live audio requires local Enable and an explicit listener action':transcribeSource(r)?'Transcribe a completed WAV locally':screenSource(r)?'Prepare and start only on the visible host':r.mode+' · simulation only');
     const controls=document.createElement('div');for(const a of (typeof actions==='function'?actions(r):actions))controls.append(button(a[0],a[1],r.id,a[2],a[3]));
     item.append(title,detail,controls);target.append(item);
   }
 }
 function render(result){
-  const s=result.state,a=result.audio,t=result.transcription;
-  const captureBusy=!!(a.active.length||a.live.length),toolsReady=Object.values(t.tools).every(Boolean);
+  const s=result.state,a=result.audio,t=result.transcription,d=result.screen;
+  const captureBusy=!!(a.active.length||a.live.length||d.active),toolsReady=Object.values(t.tools).every(Boolean);
+  window.renderScreenHost(d,s.controller);
+  $('screen-storage').hidden=!d.available;
+  $('screen-folder').value=d.folder||'';
+  $('choose-screen-folder').disabled=!d.available||captureBusy||!!t.active||d.saving;
+  screenShareId=d.share?.id||null;
+  $('screen-share-controls').hidden=!d.share;
+  $('screen-share-indicator').textContent=d.share?'Screen file · '+d.share.state.toUpperCase()+' · '+(s.controller?.deviceName||''):'';
+  const screenFiles=$('screen-files'),screenKey=JSON.stringify({saved:d.saved,share:d.share,saving:d.saving,recipient:s.controller?.id,device:s.controller?.deviceName});
+  if(screenFiles.dataset.key!==screenKey){
+    screenFiles.dataset.key=screenKey;screenFiles.replaceChildren();
+    const p=document.createElement('p');p.className='sub file-path';p.textContent=d.saving?'Saving local screen file…':d.saved?d.saved.filename+' · '+(d.saved.size/1048576).toFixed(2)+' MB':'No screen files this session.';
+    screenFiles.append(p);
+    if(d.saved&&!d.share&&s.controller&&!d.saving)screenFiles.append(button('Share screen file with '+s.controller.deviceName,'offer-screen',d.saved.id,'',{controllerId:s.controller.id}));
+  }
   $('controller-url').value=result.controllerUrl;
   const indicator=$('record-indicator');
   indicator.hidden=!a.active.length&&!a.live.length&&!t.active;
@@ -92,7 +107,7 @@ function render(result){
   }
   $('status').textContent=s.controller?'Paired: '+s.controller.deviceName:'Ready';
   $('invite').disabled=!!(s.pairing||s.controller)||!s.hostPresent;
-  $('revoke').disabled=!(s.inviteOutstanding||s.controller||s.pairing||a.active.length||a.live.length||t.active||t.share);
+  $('revoke').disabled=!(s.inviteOutstanding||s.controller||s.pairing||a.active.length||a.live.length||t.active||t.share||d.active||d.share);
   if(result.result?.code)invitation=result.result.code;
   if(!s.inviteOutstanding)invitation=null;
   $('invite-box').hidden=!invitation;$('invite-code').value=invitation||'';
@@ -101,22 +116,24 @@ function render(result){
   list($('pending'),s.pending,[['Approve','approve-scope'],['Deny','deny-scope','secondary']],'No pending requests.');
   const approved=s.approved.map(r=>({...r,recordable:a.available&&!t.active&&!!a.folder&&audioSource(r)&&!a.active.some(x=>x.source===r.source)&&!a.live.some(x=>x.source===r.source),
     listenable:a.available&&!t.active&&!!s.controller&&listenSource(r)&&!a.active.some(x=>x.source===r.source)&&!a.live.some(x=>x.source===r.source),
+    screenReady:d.available&&!d.active&&!d.saving&&!t.active&&screenSource(r)&&(r.mode==='preview'||!!d.folder),screenState:d.active?.scopeId===r.id?d.active.state:null,screenFolder:!!d.folder,screenAvailable:d.available,
     sourceBusy:!!t.active||a.active.some(x=>x.source===r.source)||a.live.some(x=>x.source===r.source),recipient:s.controller?.id,
     toolsReady,captureBusy,transcriptionState:t.active?.scopeId===r.id?t.active.state:null,recording:a.active.find(x=>x.id===r.id)?.state||null,liveState:a.live.find(x=>x.id===r.id)?.state||null}));
   list($('approved'),approved,r=>[
     ...(r.recordable?[['Start recording','start-recording']]:[]),
     ...(r.listenable?[['Enable live listening','enable-live','',{controllerId:r.recipient}]]:[]),
+    ...(r.screenReady?[['Prepare '+({preview:'live preview',screenshot:'screenshot',record:'video recording'}[r.mode]),'arm-screen','',{controllerId:r.recipient}]]:[]),
     ['Stop','stop-scope','secondary']
   ],'No approved requests.',r=>r.source==='notes'?'Edit this shared notes window only':
     audioSource(r)?(r.recording||(!a.available?'Recorder unavailable':r.sourceBusy?'Source busy':!a.folder?'Choose the local save folder':'Waiting for local Start')):
-    listenSource(r)?(r.liveState||(!a.available?'Live audio unavailable':r.sourceBusy?'Source busy':'Waiting for local Enable')):transcribeSource(r)?(t.active?.scopeId===r.id?t.active.state:!toolsReady?'Select local Whisper tools':captureBusy?'Stop capture first':'Select a completed WAV below'):r.mode+' · simulation only');
+    listenSource(r)?(r.liveState||(!a.available?'Live audio unavailable':r.sourceBusy?'Source busy':'Waiting for local Enable')):transcribeSource(r)?(t.active?.scopeId===r.id?t.active.state:!toolsReady?'Select local Whisper tools':captureBusy?'Stop capture first':'Select a completed WAV below'):screenSource(r)?(r.screenState||(!r.screenAvailable?'Screen capture unavailable':r.mode!=='preview'&&!r.screenFolder?'Choose the local screen folder':'Waiting for local Prepare and Start')):r.mode+' · simulation only');
   $('notes-status').textContent=s.notes?.enabled?(s.notes.visible?'Shared notes window visible.':'Shared notes window minimized.'):'Shared notes are not enabled.';
   $('feedback').textContent=result.notice||'';
 }
 async function perform(action,body={}){
   // Stop controls remain actionable even during asynchronous folder allocation
   // or startup. Ignore responses superseded by a newer local decision.
-  if(busy&&action!=='revoke'&&action!=='stop-scope'&&action!=='revoke-audio'&&action!=='revoke-transcript')return;
+  if(busy&&action!=='revoke'&&action!=='stop-scope'&&action!=='revoke-audio'&&action!=='revoke-transcript'&&action!=='revoke-screen')return;
   busy=true;const current=++generation;
   if(action==='start-recording'){$('record-indicator').hidden=false;$('record-indicator').textContent='Starting audio recording…';}
   try{const r=await window.companionHost.action(action,body);if(!r.ok)throw new Error(r.error);if(current===generation)render(r);}
@@ -126,6 +143,8 @@ async function perform(action,body={}){
 $('invite').addEventListener('click',()=>perform('invite'));
 $('revoke').addEventListener('click',()=>perform('revoke'));
 $('revoke-audio').addEventListener('click',()=>{if(shareId)perform('revoke-audio',{id:shareId});});
+$('choose-screen-folder').addEventListener('click',()=>perform('choose-screen-folder'));
+$('revoke-screen').addEventListener('click',()=>{if(screenShareId)perform('revoke-screen',{id:screenShareId});});
 $('choose-folder').addEventListener('click',()=>perform('choose-recording-folder'));
 $('revoke-transcript').addEventListener('click',()=>{if(transcriptShareId)perform('revoke-transcript',{id:transcriptShareId});});
 for(const control of document.querySelectorAll('[data-tool]'))control.addEventListener('click',()=>perform('choose-transcription-tool',{kind:control.dataset.tool}));

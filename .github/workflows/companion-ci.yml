@@ -25,7 +25,7 @@ jobs:
         with:
           node-version: '24'
       - name: Policy, storage and separate-process HTTP tests
-        run: node --test test/companion/session.test.js test/companion/media-files.test.js test/companion/two-process.test.js test/companion/pairing.test.js test/companion/pairing-http.test.js test/companion/transport.test.js test/companion/notes.test.js test/companion/audio.test.js test/companion/audio-exports.test.js test/companion/live-audio.test.js test/companion/transcription.test.js test/companion/transcript-transfer.test.js
+        run: node --test test/companion/session.test.js test/companion/media-files.test.js test/companion/two-process.test.js test/companion/pairing.test.js test/companion/pairing-http.test.js test/companion/transport.test.js test/companion/notes.test.js test/companion/audio.test.js test/companion/audio-exports.test.js test/companion/live-audio.test.js test/companion/transcription.test.js test/companion/transcript-transfer.test.js test/companion/screen-capture.test.js test/companion/screen-transfer.test.js
   https:
     runs-on: ubuntu-latest
     timeout-minutes: 8
@@ -58,6 +58,7 @@ jobs:
           node test/companion/audio-browser-smoke.cjs
           node test/companion/live-browser-smoke.cjs
           node test/companion/transcript-browser-smoke.cjs
+          node test/companion/screen-browser-smoke.cjs
 
   native-windows:
     runs-on: windows-latest
@@ -110,3 +111,20 @@ jobs:
       - name: Real offline speech recognition of upstream JFK WAV fixture
         run: |
           node test/companion/whisper-engine-smoke.cjs "$(command -v ffmpeg)" "$PWD/.whisper-ci/build/bin/whisper-cli" "${RUNNER_TEMP}/ggml-tiny.en.bin" "$PWD/.whisper-ci/samples/jfk.wav"
+
+  native-screen:
+    runs-on: windows-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Install isolated native desktop test dependencies
+        shell: pwsh
+        run: npm install --prefix "$env:RUNNER_TEMP/companion-screen" --no-save --no-package-lock electron@32.2.7 playwright@1.62.1
+      - name: Windows actual display capture and encoder with synthetic desktop
+        shell: pwsh
+        run: |
+          $env:NODE_PATH = "$env:RUNNER_TEMP/companion-screen/node_modules"
+          node test/companion/native-screen-smoke.cjs

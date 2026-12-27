@@ -9,12 +9,13 @@ const { PairingService } = require('./pairing');
 const { AudioExports } = require('./audio-exports');
 const { LiveAudio } = require('./live-audio');
 const { TranscriptShares } = require('./transcript-shares');
+const { ScreenCapture,ScreenFiles } = require('./screen-capture');
 
 const { LOOPBACK, privateAddress, validPort, controllerTransport, endpoint } = require('./transport');
 const { RequestLimiter } = require('./rate-limit');
 const WEB = path.join(__dirname, 'web');
 const BODY_LIMIT = 4096;
-const CSP = "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; media-src blob:; base-uri 'none'; frame-ancestors 'none'; form-action 'none'";
+const CSP = "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; media-src blob:; img-src blob:; base-uri 'none'; frame-ancestors 'none'; form-action 'none'";
 const digest = value => createHash('sha256').update(value).digest();
 
 function authToken(req) {
@@ -72,11 +73,12 @@ const CONTROLLER_ROUTES = Object.freeze({
   '/api/controller/leave': (svc, b, token, peer) => svc.leave(token,peer),
 });
 
-async function startCompanion({ hostPort = 0, controllerPort = 0, controllerTls = null, hostHttp = true, service = new PairingService(), audioExports = null, liveAudio = null, transcriptShares = null } = {}) {
+async function startCompanion({ hostPort = 0, controllerPort = 0, controllerTls = null, hostHttp = true, service = new PairingService(), audioExports = null, liveAudio = null, transcriptShares = null, screenCapture = null, screenFiles = null } = {}) {
   if(typeof hostHttp!=='boolean')throw new Error('Invalid host HTTP mode');
   if(audioExports!==null&&(!(audioExports instanceof AudioExports)||hostHttp))throw new Error('Audio export requires native local host approval');
   if(liveAudio!==null&&(!(liveAudio instanceof LiveAudio)||hostHttp))throw new Error('Live audio requires native local host approval');
   if(transcriptShares!==null&&(!(transcriptShares instanceof TranscriptShares)||hostHttp))throw new Error('Transcript sharing requires native local host approval');
+  if((screenCapture!==null&&(!(screenCapture instanceof ScreenCapture)||hostHttp))||(screenFiles!==null&&(!(screenFiles instanceof ScreenFiles)||hostHttp)))throw new Error('Screen sharing requires native local host approval');
   if(hostHttp&&service.hostStatus().notesAvailable)throw new Error('Shared notes require native host control, not a web host listener');
   if (!validPort(hostPort) || !validPort(controllerPort)) throw new Error('Invalid HTTP or HTTPS port');
   const transport = controllerTransport(controllerTls);
@@ -86,7 +88,7 @@ async function startCompanion({ hostPort = 0, controllerPort = 0, controllerTls 
   const hostDigest = hostKey ? digest(hostKey) : null;
   const assets = {};
   for (const [name, type] of [['host.html','text/html'],['controller.html','text/html'],
-    ['app.js','application/javascript'],['live-player.js','application/javascript'],['app.css','text/css']]) {
+    ['app.js','application/javascript'],['screen-controller.js','application/javascript'],['live-player.js','application/javascript'],['app.css','text/css']]) {
     assets[name] = { body: await fs.readFile(path.join(WEB,name)), type: type + '; charset=utf-8' };
   }
 
@@ -103,7 +105,7 @@ async function startCompanion({ hostPort = 0, controllerPort = 0, controllerTls 
       if (req.headers.host !== authority) return send(res, 400, { error: 'Invalid host' });
       if (role === 'controller' && !controllerRequests.allow(peer)) return send(res,429,{error:'Too many requests; wait before retrying'});
       const url = req.url;
-      if (req.method === 'GET' && ['/', '/app.js', '/live-player.js', '/app.css'].includes(url)) {
+      if (req.method === 'GET' && ['/', '/app.js', '/live-player.js', '/screen-controller.js', '/app.css'].includes(url)) {
         const asset = assets[url === '/' ? role + '.html' : url.slice(1)];
         return send(res, 200, asset.body, asset.type);
       }
@@ -115,7 +117,10 @@ async function startCompanion({ hostPort = 0, controllerPort = 0, controllerTls 
       const transfer = role==='controller'&&audioExports!==null&&url==='/api/controller/audio-download';
       const live = role==='controller'&&liveAudio!==null&&url==='/api/controller/audio-live';
       const transcript = role==='controller'&&transcriptShares!==null&&url==='/api/controller/transcript-receive';
-      if (!claim && !transfer && !live && !transcript && !Object.hasOwn(routes, url)) return send(res, 404, { error: 'Unknown route' });
+      const screenFrame=role==='controller'&&screenCapture!==null&&url==='/api/controller/screen-frame';
+      const screenFinish=role==='controller'&&screenCapture!==null&&url==='/api/controller/screen-finish';
+      const screenDownload=role==='controller'&&screenFiles!==null&&url==='/api/controller/screen-download';
+      if (!claim && !transfer && !live && !transcript && !screenFrame && !screenFinish && !screenDownload && !Object.hasOwn(routes, url)) return send(res, 404, { error: 'Unknown route' });
       if (claim && !claimAttempts.allow(peer)) return send(res,429,{error:'Too many invitation attempts; wait before retrying'});
 
       const token = authToken(req);
@@ -126,6 +131,15 @@ async function startCompanion({ hostPort = 0, controllerPort = 0, controllerTls 
 
       try {
         const body = await readBody(req);
+        if(screenFrame||screenDownload||screenFinish){
+          if(Object.keys(body).length!==1||typeof body.id!=='string')throw new Error('Expected a screen share ID');
+          const recipient=service.controllerId(token,peer);
+          if(screenFrame){
+            await screenCapture.transferFrame(body.id,recipient,res,securityHeaders());
+          }else if(screenFinish)send(res,200,{ok:true,data:screenCapture.requestFinish(body.id,recipient)});
+          else await screenFiles.transfer(body.id,recipient,res,securityHeaders());
+          return;
+        }
         if(transcript){
           if(Object.keys(body).length!==1||typeof body.id!=='string')throw new Error('Expected a transcript share ID');
           const data=transcriptShares.receive(body.id,service.controllerId(token,peer));
@@ -148,8 +162,11 @@ async function startCompanion({ hostPort = 0, controllerPort = 0, controllerTls 
           data.liveAudio=data.liveAudioAvailable?liveAudio.controllerStatus(service.controllerId(token,peer)):[];
           data.transcriptAvailable=data.state==='paired'&&transcriptShares!==null;
           data.transcriptShare=data.transcriptAvailable?transcriptShares.controllerStatus(service.controllerId(token,peer)):null;
+          data.screenAvailable=data.state==='paired'&&screenCapture!==null;
+          data.screenCapture=data.screenAvailable?screenCapture.controllerStatus(service.controllerId(token,peer)):null;
+          data.screenShare=data.state==='paired'&&screenFiles?screenFiles.controllerStatus(service.controllerId(token,peer)):null;
         }
-        audioExports?.reconcile();liveAudio?.reconcile();transcriptShares?.reconcile();
+        audioExports?.reconcile();liveAudio?.reconcile();transcriptShares?.reconcile();screenCapture?.reconcile();screenFiles?.reconcile();
         send(res, 200, { ok:true, data });
       } catch (error) {
         // Do not echo request bodies, access tokens, or stack traces.
@@ -175,7 +192,7 @@ async function startCompanion({ hostPort = 0, controllerPort = 0, controllerTls 
 
   try { if(host)await listen(host,hostPort,LOOPBACK); await listen(controller,controllerPort,transport.address); }
   catch (err) { await Promise.all([closeServer(host),closeServer(controller)]); throw err; }
-  const timer = setInterval(() => {service.expire();audioExports?.reconcile();liveAudio?.reconcile();transcriptShares?.reconcile();},audioExports||liveAudio||transcriptShares?250:1000);
+  const timer = setInterval(() => {service.expire();audioExports?.reconcile();liveAudio?.reconcile();transcriptShares?.reconcile();screenCapture?.reconcile();screenFiles?.reconcile();},audioExports||liveAudio||transcriptShares||screenCapture||screenFiles?250:1000);
   timer.unref();
   let closed = false;
   return { hostUrl: host ? endpoint('http',LOOPBACK,host.address().port) : null,
@@ -183,7 +200,7 @@ async function startCompanion({ hostPort = 0, controllerPort = 0, controllerTls 
     async close() {
       if (closed) return;
       closed = true;
-      clearInterval(timer); service.hostPresence(false);audioExports?.revoke();transcriptShares?.revoke();
+      clearInterval(timer); service.hostPresence(false);audioExports?.revoke();transcriptShares?.revoke();screenCapture?.stop();screenFiles?.revoke();
       await Promise.all([liveAudio?.stopAll(),closeServer(host),closeServer(controller)]);
     } };
 }
