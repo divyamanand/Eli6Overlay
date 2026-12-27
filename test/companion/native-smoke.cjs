@@ -40,6 +40,10 @@ async function until(check,timeout=10000){
     const audioStatus=(await api('/api/controller/status',{},token)).value.data;
     assert.deepEqual(audioStatus.audioRecordings,[]);
     assert.equal(audioStatus.localAudioAvailable,true);
+    assert.equal(audioStatus.audioShare,null);
+    assert.equal(await host.locator('#share-controls').isVisible(),false);
+    assert.equal(await host.getByRole('button',{name:/Share WAV with/}).count(),0);
+    assert.equal((await api('/api/controller/audio-download',{id:'not-approved'},token)).status,400);
     await host.locator('#approved').getByRole('button',{name:'Stop',exact:true}).click();
     await host.locator('#approved').getByText('No approved requests.').waitFor();
     const before=await api('/api/controller/notes',{text:'not approved'},token);

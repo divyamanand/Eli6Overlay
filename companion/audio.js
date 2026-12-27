@@ -5,6 +5,7 @@ const path=require('node:path');
 const {randomUUID}=require('node:crypto');
 const {spawn}=require('node:child_process');
 const {createInterface}=require('node:readline');
+const {openAudioFile}=require('./audio-file');
 
 const SOURCES=new Map([['microphone','Microphone'],['system-audio','System']]);
 const helperPath=path.join(__dirname,'audio-recorder','bin','Release','net8.0-windows','Companion.AudioRecorder.exe');
@@ -23,7 +24,7 @@ async function recordingPath(root,source){
 }
 
 class AudioRecordings {
-  #active=new Map(); #history=[]; #launch; #allowed; #changed; #finished; #clock;
+  #active=new Map(); #history=[]; #saved=new Map(); #launch; #allowed; #changed; #finished; #clock;
   constructor({launch=(args)=>spawn(helperPath,args,{shell:false,stdio:['pipe','pipe','pipe'],windowsHide:true}),
     isAllowed,onChange=()=>{},onFinish=()=>{},clock=()=>Date.now()}={}){
     if(typeof isAllowed!=='function')throw new Error('A local authorization check is required');
@@ -32,6 +33,11 @@ class AudioRecordings {
   snapshot(){
     return {active:[...this.#active.values()].map(({id,source,state,filename})=>({id,source,state,filename})),
       history:this.#history.map(r=>({...r}))};
+  }
+  // Not included in snapshots; only a local host export can resolve this ID.
+  getSavedRecording(id){
+    const record=this.#saved.get(id);
+    return record?{...record,identity:{...record.identity}}:null;
   }
   // Only called by the native host after a separate local Start action.
   async start({id,source,root}){
@@ -63,16 +69,8 @@ class AudioRecordings {
         let file=null;
         if(code===0&&r.reportedFinished&&!r.error){
           try{
-            const stat=await fs.lstat(r.filename);
-            if(stat.isFile()&&!stat.isSymbolicLink()&&stat.size>=44){
-              const handle=await fs.open(r.filename,'r');
-              try{
-                const header=Buffer.alloc(12);
-                const {bytesRead}=await handle.read(header,0,12,0);
-                if(bytesRead===12&&header.toString('ascii',0,4)==='RIFF'&&header.toString('ascii',8,12)==='WAVE')
-                  file={filename:r.filename,size:stat.size};
-              }finally{await handle.close();}
-            }
+            const {handle,identity,size}=await openAudioFile(r.filename);
+            try{file={filename:r.filename,size,identity};}finally{await handle.close();}
           }catch{}
         }
         this.#complete(r,file,r.error||(file?null:'Recording not finalized; no WAV was published.'));
@@ -113,8 +111,10 @@ class AudioRecordings {
     r.finished=true;
     if(r.timeout)clearTimeout(r.timeout);
     this.#active.delete(r.id);
-    this.#history.unshift({id:r.id,source:r.source,state:file?'saved':'error',...(file||{error})});
+    if(file)this.#saved.set(r.id,{id:r.id,source:r.source,...file});
+    this.#history.unshift({id:r.id,source:r.source,state:file?'saved':'error',...(file?{filename:file.filename,size:file.size}:{error})});
     this.#history=this.#history.slice(0,20);
+    for(const id of this.#saved.keys())if(!this.#history.some(item=>item.id===id))this.#saved.delete(id);
     r.resolve();
     this.#finished(r.id);this.#changed();
   }

@@ -8,6 +8,7 @@
 <body><main>
 <div class="sticky-controls"><header><h1>Local sharing controls</h1><span id="status" class="pill">Starting</span></header>
 <p class="record-indicator" id="record-indicator" role="status" aria-live="polite" hidden></p>
+<div id="share-controls" hidden><p id="share-indicator" class="record-indicator" role="status" aria-live="polite"></p><button id="revoke-audio" type="button" class="secondary">Revoke audio share</button></div>
 <button id="revoke" class="stop" type="button">Stop all &amp; disconnect</button></div>
 <div class="notice">Keep this window visible during sharing. Audio recording requires local approval and a separate Start action. Minimizing or closing revokes sharing. Screen capture and live audio streaming are not connected.</div>
 <section><h2>Connect your controller</h2><label for="controller-url">Controller address</label><input id="controller-url" readonly>
@@ -18,6 +19,6 @@
 <section><h2>Awaiting approval</h2><div id="pending"></div></section>
 <section><h2>Audio storage</h2><p id="audio-availability" class="sub"></p><label for="recording-folder">Local save folder</label><input id="recording-folder" readonly placeholder="No folder selected"><button id="choose-folder" type="button" class="secondary">Choose folder</button></section>
 <section><h2>Currently approved</h2><div id="approved"></div><p id="notes-status" class="sub"></p></section>
-<section><h2>Recordings this app session</h2><div id="recording-files"></div></section>
+<section><h2>Recordings this app session</h2><p class="sub">Only a completed file you explicitly share can be received by the current paired device. A received copy cannot be recalled.</p><div id="recording-files"></div></section>
 <p id="feedback" role="status" aria-live="polite"></p>
 </main></body></html>

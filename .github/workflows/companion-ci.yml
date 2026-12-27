@@ -25,7 +25,7 @@ jobs:
         with:
           node-version: '24'
       - name: Policy, storage and separate-process HTTP tests
-        run: node --test test/companion/session.test.js test/companion/media-files.test.js test/companion/two-process.test.js test/companion/pairing.test.js test/companion/pairing-http.test.js test/companion/transport.test.js test/companion/notes.test.js test/companion/audio.test.js
+        run: node --test test/companion/session.test.js test/companion/media-files.test.js test/companion/two-process.test.js test/companion/pairing.test.js test/companion/pairing-http.test.js test/companion/transport.test.js test/companion/notes.test.js test/companion/audio.test.js test/companion/audio-exports.test.js
   https:
     runs-on: ubuntu-latest
     timeout-minutes: 8
@@ -55,6 +55,7 @@ jobs:
           export NODE_PATH="${RUNNER_TEMP}/companion-browser/node_modules"
           node test/companion/browser-smoke.cjs
           node test/companion/notes-browser-smoke.cjs
+          node test/companion/audio-browser-smoke.cjs
 
   native-windows:
     runs-on: windows-latest

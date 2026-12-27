@@ -6,12 +6,13 @@ const fs = require('node:fs/promises');
 const path = require('node:path');
 const { createHash, randomBytes, timingSafeEqual } = require('node:crypto');
 const { PairingService } = require('./pairing');
+const { AudioExports } = require('./audio-exports');
 
 const { LOOPBACK, privateAddress, validPort, controllerTransport, endpoint } = require('./transport');
 const { RequestLimiter } = require('./rate-limit');
 const WEB = path.join(__dirname, 'web');
 const BODY_LIMIT = 4096;
-const CSP = "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'";
+const CSP = "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; media-src blob:; base-uri 'none'; frame-ancestors 'none'; form-action 'none'";
 const digest = value => createHash('sha256').update(value).digest();
 
 function authToken(req) {
@@ -20,13 +21,17 @@ function authToken(req) {
   return header.slice(7);
 }
 
-function send(res, code, data, type = 'application/json; charset=utf-8') {
-  res.writeHead(code, {
-    'Content-Type': type, 'Cache-Control': 'no-store', 'Content-Security-Policy': CSP,
+function securityHeaders(){
+  return {
+    'Cache-Control': 'no-store', 'Content-Security-Policy': CSP,
     'X-Content-Type-Options': 'nosniff', 'X-Frame-Options': 'DENY',
     'Referrer-Policy': 'no-referrer', 'Permissions-Policy': 'microphone=(), camera=(), display-capture=()',
     'Cross-Origin-Resource-Policy': 'same-origin',
-  });
+  };
+}
+
+function send(res, code, data, type = 'application/json; charset=utf-8') {
+  res.writeHead(code, {'Content-Type':type,...securityHeaders()});
   res.end(type.startsWith('application/json') ? JSON.stringify(data) : data);
 }
 
@@ -65,8 +70,9 @@ const CONTROLLER_ROUTES = Object.freeze({
   '/api/controller/leave': (svc, b, token, peer) => svc.leave(token,peer),
 });
 
-async function startCompanion({ hostPort = 0, controllerPort = 0, controllerTls = null, hostHttp = true, service = new PairingService() } = {}) {
+async function startCompanion({ hostPort = 0, controllerPort = 0, controllerTls = null, hostHttp = true, service = new PairingService(), audioExports = null } = {}) {
   if(typeof hostHttp!=='boolean')throw new Error('Invalid host HTTP mode');
+  if(audioExports!==null&&(!(audioExports instanceof AudioExports)||hostHttp))throw new Error('Audio export requires native local host approval');
   if(hostHttp&&service.hostStatus().notesAvailable)throw new Error('Shared notes require native host control, not a web host listener');
   if (!validPort(hostPort) || !validPort(controllerPort)) throw new Error('Invalid HTTP or HTTPS port');
   const transport = controllerTransport(controllerTls);
@@ -102,7 +108,8 @@ async function startCompanion({ hostPort = 0, controllerPort = 0, controllerTls 
 
       const routes = role === 'host' ? HOST_ROUTES : CONTROLLER_ROUTES;
       const claim = role === 'controller' && url === '/api/controller/claim';
-      if (!claim && !Object.hasOwn(routes, url)) return send(res, 404, { error: 'Unknown route' });
+      const transfer = role==='controller'&&audioExports!==null&&url==='/api/controller/audio-download';
+      if (!claim && !transfer && !Object.hasOwn(routes, url)) return send(res, 404, { error: 'Unknown route' });
       if (claim && !claimAttempts.allow(peer)) return send(res,429,{error:'Too many invitation attempts; wait before retrying'});
 
       const token = authToken(req);
@@ -113,12 +120,21 @@ async function startCompanion({ hostPort = 0, controllerPort = 0, controllerTls 
 
       try {
         const body = await readBody(req);
+        if(transfer){
+          if(Object.keys(body).length!==1||typeof body.id!=='string')throw new Error('Expected an audio share ID');
+          await audioExports.transfer(body.id,service.controllerId(token,peer),res,securityHeaders());
+          return;
+        }
         const data = claim ? service.claimInvite(body.code,body.deviceName,peer) : routes[url](service,body,token,peer);
+        if(role==='controller'&&url==='/api/controller/status'){
+          data.audioShare=data.state==='paired'&&audioExports?audioExports.controllerStatus(service.controllerId(token,peer)):null;
+        }
+        audioExports?.reconcile();
         send(res, 200, { ok:true, data });
       } catch (error) {
         // Do not echo request bodies, access tokens, or stack traces.
         const message = error instanceof SyntaxError ? 'Invalid JSON' : error.message;
-        if (!res.destroyed) send(res, 400, { error: message });
+        if(res.headersSent)res.destroy();else if(!res.destroyed)send(res,400,{error:message});
       }
     };
     const server = tlsOptions ? https.createServer({...options,...tlsOptions},handler) : http.createServer(options,handler);
@@ -139,7 +155,7 @@ async function startCompanion({ hostPort = 0, controllerPort = 0, controllerTls 
 
   try { if(host)await listen(host,hostPort,LOOPBACK); await listen(controller,controllerPort,transport.address); }
   catch (err) { await Promise.all([closeServer(host),closeServer(controller)]); throw err; }
-  const timer = setInterval(() => service.expire(), 1000);
+  const timer = setInterval(() => {service.expire();audioExports?.reconcile();},audioExports?250:1000);
   timer.unref();
   let closed = false;
   return { hostUrl: host ? endpoint('http',LOOPBACK,host.address().port) : null,
@@ -147,7 +163,7 @@ async function startCompanion({ hostPort = 0, controllerPort = 0, controllerTls 
     async close() {
       if (closed) return;
       closed = true;
-      clearInterval(timer); service.hostPresence(false);
+      clearInterval(timer); service.hostPresence(false);audioExports?.revoke();
       await Promise.all([closeServer(host),closeServer(controller)]);
     } };
 }

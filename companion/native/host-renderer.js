@@ -1,7 +1,7 @@
 'use strict';
 const $=id=>document.getElementById(id);
 const labels={'system-audio':'System audio',microphone:'Microphone',screen:'Screen',notes:'Shared notes'};
-let busy=false,polling=false,invitation=null,generation=0;
+let busy=false,polling=false,invitation=null,generation=0,shareId=null;
 const audioSource=r=>['microphone','system-audio'].includes(r.source)&&r.mode==='record';
 function button(label,action,id,style=''){
   const b=document.createElement('button');b.type='button';b.textContent=label;b.className=style;
@@ -27,9 +27,13 @@ function render(result){
   $('audio-availability').textContent=a.available?'Windows recorder available. Each recording is saved locally, independently, with a 10-minute limit.':'Windows audio recorder is not built or unavailable on this device.';
   $('recording-folder').value=a.folder||'';
   $('choose-folder').disabled=!a.available||a.active.length>0;
+  shareId=a.share?.id||null;
+  $('share-controls').hidden=!a.share;
+  $('share-indicator').textContent=a.share?(labels[a.share.source]+' WAV · '+a.share.state.toUpperCase()+
+    ' · '+(s.controller?.deviceName||'Paired device')):'';
   const files=$('recording-files');
   const items=[...a.active,...a.history];
-  const key=JSON.stringify(items);
+  const key=JSON.stringify({items,recipient:s.controller?.id,device:s.controller?.deviceName,share:a.share});
   if(files.dataset.key!==key){
     files.dataset.key=key;files.replaceChildren();
     if(!items.length){const p=document.createElement('p');p.className='sub';p.textContent='No audio files yet.';files.append(p);}
@@ -40,6 +44,16 @@ function render(result){
       detail.textContent=r.error||r.filename||'Preparing recording…';
       row.append(title,detail);
       if(r.size){const size=document.createElement('p');size.className='sub';size.textContent=(r.size/1048576).toFixed(2)+' MB';row.append(size);}
+      if(r.state==='saved'&&a.available&&s.controller&&!a.share){
+        const share=document.createElement('button');share.type='button';
+        share.textContent='Share WAV with '+s.controller.deviceName;
+        const recipient=s.controller.id;
+        share.addEventListener('click',()=>perform('offer-audio',{id:r.id,controllerId:recipient}));
+        const controls=document.createElement('div');controls.append(share);row.append(controls);
+      }
+      if(a.share?.recordingId===r.id){
+        const p=document.createElement('p');p.className='sub';p.textContent='Share '+a.share.state+' · '+a.share.name;row.append(p);
+      }
       files.append(row);
     }
   }
@@ -65,7 +79,7 @@ function render(result){
 async function perform(action,body={}){
   // Stop controls remain actionable even during asynchronous folder allocation
   // or startup. Ignore responses superseded by a newer local decision.
-  if(busy&&action!=='revoke'&&action!=='stop-scope')return;
+  if(busy&&action!=='revoke'&&action!=='stop-scope'&&action!=='revoke-audio')return;
   busy=true;const current=++generation;
   if(action==='start-recording'){$('record-indicator').hidden=false;$('record-indicator').textContent='Starting audio recording…';}
   try{const r=await window.companionHost.action(action,body);if(!r.ok)throw new Error(r.error);if(current===generation)render(r);}
@@ -74,6 +88,7 @@ async function perform(action,body={}){
 }
 $('invite').addEventListener('click',()=>perform('invite'));
 $('revoke').addEventListener('click',()=>perform('revoke'));
+$('revoke-audio').addEventListener('click',()=>{if(shareId)perform('revoke-audio',{id:shareId});});
 $('choose-folder').addEventListener('click',()=>perform('choose-recording-folder'));
 setInterval(async()=>{
   if(busy||polling)return;polling=true;const current=generation;
