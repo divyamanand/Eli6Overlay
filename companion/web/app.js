@@ -1,0 +1,193 @@
+'use strict';
+
+const $ = id => document.getElementById(id);
+const role = document.body.dataset.role;
+let token = null, busy = false, refreshing = false;
+let epoch = 0;
+const sourceNames = { 'system-audio':'System audio', microphone:'Microphone', screen:'Screen' };
+const modes = { 'system-audio':['listen','record','transcribe'], microphone:['listen','record','transcribe'], screen:['preview','record','screenshot'] };
+const displayMode = { listen:'Listen live', record:'Record', transcribe:'Transcribe', preview:'Live preview', screenshot:'Screenshot' };
+const seconds = ms => Math.max(0, Math.ceil(ms/1000)) + 's remaining';
+
+function feedback(message, isError = false) {
+  $('feedback').textContent = message;
+  $('feedback').classList.toggle('error',isError);
+}
+
+async function api(action, data = {}, auth = token) {
+  const response = await fetch('/api/' + role + '/' + action, {
+    method:'POST', headers:{ 'Content-Type':'application/json', ...(auth ? {Authorization:'Bearer '+auth} : {}) },
+    body:JSON.stringify(data), cache:'no-store',
+  });
+  const value = await response.json();
+  if (!response.ok || !value.ok) throw new Error(value.error || 'Request failed');
+  return value.data;
+}
+
+function actionButton(label, handler, style = 'secondary') {
+  const button = document.createElement('button');
+  button.type = 'button'; button.className = style; button.textContent = label;
+  button.addEventListener('click', () => run(handler));
+  return button;
+}
+
+function renderRows(container, rows, actions, empty) {
+  const active = document.activeElement;
+  // Periodic polling must not replace a focused approval button.
+  const signature = JSON.stringify(rows);
+  if (container.dataset.signature === signature) return;
+  if (container.contains(active) && active?.matches('button')) active.blur();
+  container.dataset.signature = signature;
+  container.replaceChildren();
+  if (!rows.length) {
+    const p = document.createElement('p'); p.className='empty'; p.textContent=empty; container.append(p); return;
+  }
+  for (const row of rows) {
+    const el=document.createElement('div'); el.className='request-row';
+    const description=document.createElement('div');
+    const name=document.createElement('strong');
+    name.textContent=row.deviceName || sourceNames[row.source] || row.source;
+    const detail=document.createElement('p');
+    detail.textContent=row.mode ? displayMode[row.mode] : 'Requests permission to pair';
+    description.append(name,detail);
+    const buttons=document.createElement('div'); buttons.className='actions';
+    for (const create of actions) buttons.append(create(row));
+    el.append(description,buttons); container.append(el);
+  }
+}
+
+async function run(handler) {
+  if (busy) return;
+  busy = true; epoch++;
+  try { await handler(); }
+  catch(e) { feedback(e.message,true); }
+  finally { busy=false; }
+}
+
+function hostRender(state) {
+  $('connection').textContent = state.controller ? 'Controller paired' : 'Host ready';
+  $('pair-status').textContent = state.controller ?
+    state.controller.deviceName+' · '+seconds(state.controller.remainingMs) :
+    state.pairing ? 'Review the pairing request.' : 'No controller paired.';
+  $('new-invite').disabled = !!(state.pairing || state.controller) || !state.hostPresent;
+  $('revoke').disabled = !(state.inviteOutstanding || state.pairing || state.controller);
+  if (!state.inviteOutstanding) { $('invite').hidden=true; $('invite-code').value=''; }
+  else $('invite-expiry').textContent = seconds(state.inviteRemainingMs);
+  renderRows($('pair-request'),state.pairing ? [state.pairing] : [],[
+    item=>actionButton('Approve',async()=>{await api('approve-pair',{id:item.id}); await hostRefresh();},''),
+    item=>actionButton('Deny',async()=>{await api('deny-pair',{id:item.id}); await hostRefresh();},'danger')
+  ],'');
+  renderRows($('pending'),state.pending,[
+    item=>actionButton('Approve',async()=>{await api('approve-scope',{id:item.id}); await hostRefresh();},''),
+    item=>actionButton('Deny',async()=>{await api('deny-scope',{id:item.id}); await hostRefresh();},'danger')
+  ],'No pending requests.');
+  renderRows($('approved'),state.approved,[
+    item=>actionButton('Stop',async()=>{await api('stop-scope',{id:item.id}); await hostRefresh();},'danger')
+  ],'No approved requests.');
+}
+
+async function hostRefresh() {
+  if (!token) return;
+  const current = epoch;
+  const state = await api('presence',{visible:document.visibilityState === 'visible'});
+  if (current !== epoch) return;
+  hostRender(state);
+}
+
+function controllerRender(state) {
+  $('controller-login').hidden=true;
+  $('controller-dashboard').hidden=false;
+  const paired = state.state === 'paired';
+  $('connection').textContent = paired ? 'Paired' : 'Awaiting approval';
+  $('device-status').textContent = paired ? state.deviceName : 'Waiting for host approval';
+  $('session-time').textContent=seconds(state.remainingMs);
+  $('action-area').hidden=!paired;
+  if (!paired) return;
+  const existing = [...state.pending,...state.approved];
+  for (const button of $('source-list').querySelectorAll('button')) {
+    button.disabled=existing.some(item=>item.source===button.dataset.source && item.mode===button.dataset.mode);
+  }
+  renderRows($('pending'),state.pending,[
+    item=>actionButton('Cancel',async()=>{await api('cancel',{id:item.id}); await controllerRefresh();})
+  ],'No pending requests.');
+  renderRows($('approved'),state.approved,[
+    item=>actionButton('Stop',async()=>{await api('cancel',{id:item.id}); await controllerRefresh();},'danger')
+  ],'No approved requests.');
+}
+
+function controllerReset() {
+  epoch++; token=null;
+  $('controller-login').hidden=false; $('controller-dashboard').hidden=true; $('action-area').hidden=true;
+  $('connection').textContent='Disconnected';
+}
+
+async function controllerRefresh() {
+  if (!token) return;
+  const current=epoch;
+  const state=await api('status');
+  if (current===epoch) controllerRender(state);
+}
+
+if (role==='host') {
+  $('host-form').addEventListener('submit',event=>{
+    event.preventDefault();
+    run(async()=>{
+      const key=$('host-key').value.trim();
+      const state=await api('presence',{visible:document.visibilityState==='visible'},key);
+      token=key; $('host-key').value='';
+      $('host-login').hidden=true; $('host-dashboard').hidden=false;
+      hostRender(state); feedback('Host controls unlocked.');
+    });
+  });
+  $('new-invite').addEventListener('click',()=>run(async()=>{
+    const invitation=await api('invite');
+    $('invite-code').value=invitation.code; $('invite').hidden=false;
+    $('invite-expiry').textContent=seconds(invitation.expiresInMs); await hostRefresh();
+  }));
+  $('copy-code').addEventListener('click',()=>run(async()=>{
+    await navigator.clipboard.writeText($('invite-code').value); feedback('Invitation copied.');
+  }));
+  $('revoke').addEventListener('click',()=>run(async()=>{
+    const state=await api('revoke'); hostRender(state); feedback('All requests revoked.');
+  }));
+  document.addEventListener('visibilitychange',()=> {
+    if(document.visibilityState!=='visible' && token) {
+      epoch++;
+      api('presence',{visible:false}).catch(()=>{});
+    }
+  });
+} else {
+  for (const [source,actions] of Object.entries(modes)) {
+    const card=document.createElement('div'); card.className='source-card';
+    const h=document.createElement('h3'); h.textContent=sourceNames[source]; card.append(h);
+    for (const mode of actions) {
+      const b=actionButton(displayMode[mode],async()=>{await api('request',{source,mode}); await controllerRefresh();});
+      b.dataset.source=source;b.dataset.mode=mode; card.append(b);
+    }
+    $('source-list').append(card);
+  }
+  $('pair-form').addEventListener('submit',event=>{
+    event.preventDefault();
+    run(async()=>{
+      const res=await api('claim',{deviceName:$('device-name').value,code:$('pair-code').value.trim()},null);
+      token=res.token; $('pair-code').value=''; await controllerRefresh(); feedback('Pairing request sent.');
+    });
+  });
+  $('leave').addEventListener('click',()=>run(async()=>{
+    try { await api('leave'); }
+    finally { controllerReset(); feedback('Disconnected.'); }
+  }));
+}
+
+setInterval(async()=>{
+  if (!token || busy || refreshing) return;
+  if (role==='host' && document.visibilityState!=='visible') return;
+  refreshing=true; const current=epoch;
+  try { await (role==='host' ? hostRefresh() : controllerRefresh()); }
+  catch(e) {
+    if(current!==epoch) return;
+    if(role==='controller') { controllerReset(); feedback('Session ended or unavailable: '+e.message,true); }
+    else feedback(e.message,true);
+  }
+  finally { refreshing=false; }
+},2000);
