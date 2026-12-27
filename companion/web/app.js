@@ -49,7 +49,7 @@ function renderRows(container, rows, actions, empty) {
     const name=document.createElement('strong');
     name.textContent=row.deviceName || sourceNames[row.source] || row.source;
     const detail=document.createElement('p');
-    detail.textContent=row.mode ? displayMode[row.mode] : 'Requests permission to pair' + (row.peerAddress ? ' · '+row.peerAddress : '');
+    detail.textContent=row.mode ? displayMode[row.mode]+(row.localRecording?' · '+row.localRecording:'') : 'Requests permission to pair' + (row.peerAddress ? ' · '+row.peerAddress : '');
     description.append(name,detail);
     const buttons=document.createElement('div'); buttons.className='actions';
     for (const create of actions) buttons.append(create(row));
@@ -129,7 +129,9 @@ function controllerRender(state) {
   renderRows($('pending'),state.pending,[
     item=>actionButton('Cancel',async()=>{await api('cancel',{id:item.id}); await controllerRefresh();})
   ],'No pending requests.');
-  renderRows($('approved'),state.approved,[
+  const approved=state.approved.map(r=>({...r,localRecording:state.localAudioAvailable&&r.mode==='record'&&['system-audio','microphone'].includes(r.source)?
+    (state.audioRecordings?.find(a=>a.id===r.id)?.state||'waiting for local Start'):null}));
+  renderRows($('approved'),approved,[
     item=>actionButton('Stop',async()=>{await api('cancel',{id:item.id}); await controllerRefresh();},'danger')
   ],'No approved requests.');
 }

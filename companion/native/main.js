@@ -1,18 +1,36 @@
 'use strict';
 
-const { app, BrowserWindow, ipcMain, screen, session, powerMonitor }=require('electron');
+const { app, BrowserWindow, ipcMain, screen, session, powerMonitor, dialog }=require('electron');
 const path=require('node:path');
+const fs=require('node:fs');
+const {performance}=require('node:perf_hooks');
 const { fileURLToPath }=require('node:url');
 const { configFromArgs }=require('../serve');
 const { startCompanion }=require('../server');
 const { PairingService }=require('../pairing');
 const { SharedNotes,notesBounds }=require('../notes');
 const { nativeArgs }=require('./args');
+const { AudioRecordings,helperPath }=require('../audio');
 
 app.setName('Companion Host');
 
 const hostHtml=path.join(__dirname,'host.html'),notesHtml=path.join(__dirname,'notes.html');
-const notes=new SharedNotes(),service=new PairingService({notes});
+const notes=new SharedNotes();
+const audioAvailable=process.platform==='win32'&&fs.existsSync(helperPath);
+const service=new PairingService({notes,audioStatus:audioAvailable?()=>recordings.snapshot().active:null});
+let audioFolder=null,rendererSeen=-Infinity;
+const recordings=new AudioRecordings({
+  isAllowed:(id,source)=>audioAvailable&&hostVisible()&&performance.now()-rendererSeen<2000&&
+    service.hostStatus().approved.some(r=>r.id===id&&r.source===source&&r.mode==='record'),
+  onChange:()=>{
+    if(host&&!host.isDestroyed()){
+      const active=recordings.snapshot().active;
+      const label=active.map(r=>(r.source==='microphone'?'Mic':'System audio')+' '+r.state).join(' / ');
+      host.setTitle('Companion Host – '+(label||'Local sharing controls'));
+    }
+  },
+  onFinish:id=>service.stopScope(id),
+});
 let runtime=null,host=null,noteWindow=null,hostReady=false,closing=false,locked=false,suspended=false,timer=null,lastApplied=null,notice='';
 const prefs=preload=>({preload:path.join(__dirname,preload),contextIsolation:true,nodeIntegration:false,sandbox:true,webSecurity:true,devTools:false});
 
@@ -40,6 +58,7 @@ function revokeNotes(message=''){
 }
 function revokeAll(message=''){
   service.hostPresence(false);
+  recordings.stopAll();
   discardNoteWindow();
   if(message)notice=message;
 }
@@ -93,7 +112,7 @@ function syncNotes(){
   }else if(win.isVisible()&&!win.isMinimized())win.minimize();
 }
 
-function localAction(action,body={}){
+async function localAction(action,body={}){
   if(!body||typeof body!=='object'||Array.isArray(body))throw new Error('Invalid host action');
   const visible=hostVisible();
   if(!visible&&action!=='revoke')throw new Error('Host approval controls must be visible');
@@ -112,12 +131,25 @@ function localAction(action,body={}){
       service.approveScope(body.id);notice='';break;
     }
     case 'deny-scope':service.denyScope(body.id);break;
-    case 'stop-scope':service.stopScope(body.id);break;
-    case 'revoke':service.revoke();notice='Disconnected. All requests revoked.';break;
+    case 'stop-scope':service.stopScope(body.id);recordings.stop(body.id);break;
+    case 'revoke':service.revoke();recordings.stopAll();notice='Disconnected. All requests revoked.';break;
+    case 'choose-recording-folder':{
+      if(!audioAvailable||recordings.snapshot().active.length)throw new Error('Folder selection unavailable while recording or without the Windows recorder');
+      const selected=await dialog.showOpenDialog(host,{title:'Choose a local audio recording folder',properties:['openDirectory','createDirectory']});
+      if(!selected.canceled&&selected.filePaths.length===1&&hostVisible())audioFolder=selected.filePaths[0];
+      break;
+    }
+    case 'start-recording':{
+      if(!audioAvailable||!audioFolder)throw new Error('Build the Windows recorder and choose a local folder first');
+      const scope=service.hostStatus().approved.find(r=>r.id===body.id&&r.mode==='record'&&['microphone','system-audio'].includes(r.source));
+      if(!scope)throw new Error('Audio recording needs a separate approved request');
+      await recordings.start({id:scope.id,source:scope.source,root:audioFolder});
+      break;
+    }
     default:throw new Error('Unknown host action');
   }
-  syncNotes();
-  return{state:service.hostStatus(),controllerUrl:runtime.controllerUrl,notice,result};
+  syncNotes();recordings.reconcile();
+  return{state:service.hostStatus(),audio:{available:audioAvailable,folder:audioFolder,...recordings.snapshot()},controllerUrl:runtime.controllerUrl,notice,result};
 }
 function trustedSender(event){
   if(!host||host.isDestroyed()||event.sender!==host.webContents||!event.senderFrame||event.senderFrame.parent!==null)return false;
@@ -139,9 +171,10 @@ async function start(){
     webPreferences:prefs('host-preload.js')
   });
   lockWindow(host);
-  ipcMain.handle('companion:host', (event,action,body)=>{
+  ipcMain.handle('companion:host', async(event,action,body)=>{
     if(!trustedSender(event))return{ok:false,error:'Host action denied'};
-    try{return{ok:true,...localAction(action,body)};}catch(error){return{ok:false,error:error.message};}
+    rendererSeen=performance.now();
+    try{return{ok:true,...await localAction(action,body)};}catch(error){return{ok:false,error:error.message};}
   });
   host.on('move',()=>{if(!hostVisible())revokeAll('Host controls moved outside the visible work area.');});
   host.on('resize',()=>{if(!hostVisible())revokeAll('Host controls moved outside the visible work area.');});
@@ -155,13 +188,14 @@ async function start(){
   host.on('show',()=>refreshPresence());
   host.on('close',()=>{hostReady=false;revokeAll();});
   host.on('closed',()=>{host=null;app.quit();});
+  host.on('unresponsive',()=>revokeAll('Host controls stopped responding; session revoked.'));
   host.webContents.on('render-process-gone',()=>{hostReady=false;revokeAll();app.quit();});
   host.webContents.on('did-start-loading',()=>{hostReady=false;revokeAll();});
   await host.loadFile(hostHtml);
   hostReady=true;host.show();refreshPresence();
   timer=setInterval(()=>{
-    try{refreshPresence();syncNotes();}
-    catch{revokeNotes('Shared notes could not be displayed safely.');}
+    try{refreshPresence();syncNotes();recordings.reconcile();}
+    catch{revokeAll('Host controls could not be verified; session revoked.');}
   },250);
 }
 
@@ -171,6 +205,6 @@ app.on('before-quit',event=>{
   if(timer)clearInterval(timer);
   revokeAll();
   ipcMain.removeHandler('companion:host');
-  Promise.resolve(runtime?.close()).catch(()=>{}).finally(()=>app.quit());
+  Promise.allSettled([recordings.stopAll(),Promise.resolve(runtime?.close())]).finally(()=>app.quit());
 });
 app.whenReady().then(start).catch(error=>{console.error('Companion could not start: '+error.message);app.quit();});

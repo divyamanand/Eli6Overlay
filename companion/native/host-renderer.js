@@ -2,44 +2,76 @@
 const $=id=>document.getElementById(id);
 const labels={'system-audio':'System audio',microphone:'Microphone',screen:'Screen',notes:'Shared notes'};
 let busy=false,polling=false,invitation=null,generation=0;
+const audioSource=r=>['microphone','system-audio'].includes(r.source)&&r.mode==='record';
 function button(label,action,id,style=''){
   const b=document.createElement('button');b.type='button';b.textContent=label;b.className=style;
   b.addEventListener('click',()=>perform(action,{id}));return b;
 }
-function list(target,rows,actions,empty){
+function list(target,rows,actions,empty,details=null){
   const key=JSON.stringify(rows);if(target.dataset.key===key)return;target.dataset.key=key;target.replaceChildren();
   if(!rows.length){const p=document.createElement('p');p.textContent=empty;p.className='sub';target.append(p);return;}
   for(const r of rows){
     const item=document.createElement('div');item.className='row';
     const title=document.createElement('strong');title.textContent=r.deviceName||labels[r.source]||r.source;
-    const detail=document.createElement('p');detail.className='sub';detail.textContent=r.deviceName?(r.peerAddress||'Local peer'):(r.source==='notes'?'Edit this shared notes window only':r.mode+' · simulation only');
-    const controls=document.createElement('div');for(const a of actions)controls.append(button(a[0],a[1],r.id,a[2]));
+    const detail=document.createElement('p');detail.className='sub';detail.textContent=r.deviceName?(r.peerAddress||'Local peer'):(details?details(r):r.source==='notes'?'Edit this shared notes window only':audioSource(r)?'Record audio on the host after local Start':r.mode+' · simulation only');
+    const controls=document.createElement('div');for(const a of (typeof actions==='function'?actions(r):actions))controls.append(button(a[0],a[1],r.id,a[2]));
     item.append(title,detail,controls);target.append(item);
   }
 }
 function render(result){
-  const s=result.state;$('controller-url').value=result.controllerUrl;
+  const s=result.state,a=result.audio;
+  $('controller-url').value=result.controllerUrl;
+  const indicator=$('record-indicator');
+  indicator.hidden=!a.active.length;
+  indicator.textContent=a.active.map(r=>labels[r.source]+' · '+r.state.toUpperCase()).join(' / ');
+  $('audio-availability').textContent=a.available?'Windows recorder available. Each recording is saved locally, independently, with a 10-minute limit.':'Windows audio recorder is not built or unavailable on this device.';
+  $('recording-folder').value=a.folder||'';
+  $('choose-folder').disabled=!a.available||a.active.length>0;
+  const files=$('recording-files');
+  const items=[...a.active,...a.history];
+  const key=JSON.stringify(items);
+  if(files.dataset.key!==key){
+    files.dataset.key=key;files.replaceChildren();
+    if(!items.length){const p=document.createElement('p');p.className='sub';p.textContent='No audio files yet.';files.append(p);}
+    for(const r of items){
+      const row=document.createElement('div');row.className='row';
+      const title=document.createElement('strong');title.textContent=labels[r.source]+' · '+r.state;
+      const detail=document.createElement('p');detail.className='sub file-path';
+      detail.textContent=r.error||r.filename||'Preparing recording…';
+      row.append(title,detail);
+      if(r.size){const size=document.createElement('p');size.className='sub';size.textContent=(r.size/1048576).toFixed(2)+' MB';row.append(size);}
+      files.append(row);
+    }
+  }
   $('status').textContent=s.controller?'Paired: '+s.controller.deviceName:'Ready';
   $('invite').disabled=!!(s.pairing||s.controller)||!s.hostPresent;
-  $('revoke').disabled=!(s.inviteOutstanding||s.controller||s.pairing);
+  $('revoke').disabled=!(s.inviteOutstanding||s.controller||s.pairing||a.active.length);
   if(result.result?.code)invitation=result.result.code;
   if(!s.inviteOutstanding)invitation=null;
   $('invite-box').hidden=!invitation;$('invite-code').value=invitation||'';
   $('invite-time').textContent=Math.max(0,Math.ceil(s.inviteRemainingMs/1000))+'s remaining';
   list($('pairing'),s.pairing?[s.pairing]:[],[['Approve device','approve-pair'],['Deny','deny-pair','secondary']],'No pending device.');
   list($('pending'),s.pending,[['Approve','approve-scope'],['Deny','deny-scope','secondary']],'No pending requests.');
-  list($('approved'),s.approved,[['Stop','stop-scope','secondary']],'No approved requests.');
+  const approved=s.approved.map(r=>({...r,recordable:a.available&&!!a.folder&&audioSource(r)&&!a.active.some(x=>x.source===r.source),
+    recording:a.active.find(x=>x.id===r.id)?.state||null}));
+  list($('approved'),approved,r=>[
+    ...(r.recordable?[['Start recording','start-recording']]:[]),
+    ['Stop','stop-scope','secondary']
+  ],'No approved requests.',r=>r.source==='notes'?'Edit this shared notes window only':
+    audioSource(r)?(r.recording||(!a.available?'Recorder unavailable':!a.folder?'Choose the local save folder':'Waiting for local Start')):r.mode+' · simulation only');
   $('notes-status').textContent=s.notes?.enabled?(s.notes.visible?'Shared notes window visible.':'Shared notes window minimized.'):'Shared notes are not enabled.';
   $('feedback').textContent=result.notice||'';
 }
 async function perform(action,body={}){
   if(busy)return;busy=true;generation++;
+  if(action==='start-recording'){$('record-indicator').hidden=false;$('record-indicator').textContent='Starting audio recording…';}
   try{const r=await window.companionHost.action(action,body);if(!r.ok)throw new Error(r.error);render(r);}
   catch(e){$('feedback').textContent=e.message;}
   finally{busy=false;}
 }
 $('invite').addEventListener('click',()=>perform('invite'));
 $('revoke').addEventListener('click',()=>perform('revoke'));
+$('choose-folder').addEventListener('click',()=>perform('choose-recording-folder'));
 setInterval(async()=>{
   if(busy||polling)return;polling=true;const current=generation;
   try{const r=await window.companionHost.action('status');if(r.ok&&!busy&&current===generation)render(r);}catch{}

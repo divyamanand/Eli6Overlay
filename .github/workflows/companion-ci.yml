@@ -25,7 +25,7 @@ jobs:
         with:
           node-version: '24'
       - name: Policy, storage and separate-process HTTP tests
-        run: node --test test/companion/session.test.js test/companion/media-files.test.js test/companion/two-process.test.js test/companion/pairing.test.js test/companion/pairing-http.test.js test/companion/transport.test.js test/companion/notes.test.js
+        run: node --test test/companion/session.test.js test/companion/media-files.test.js test/companion/two-process.test.js test/companion/pairing.test.js test/companion/pairing-http.test.js test/companion/transport.test.js test/companion/notes.test.js test/companion/audio.test.js
   https:
     runs-on: ubuntu-latest
     timeout-minutes: 8
@@ -64,10 +64,17 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '24'
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+      - name: Build Windows audio recorder
+        run: dotnet build companion/audio-recorder/Companion.AudioRecorder.csproj --configuration Release
+      - name: Synthetic WAV and missing local lease checks (no audio devices)
+        run: node test/companion/audio-helper-smoke.cjs
       - name: Install isolated native smoke dependencies
         shell: pwsh
         run: npm install --prefix "$env:RUNNER_TEMP/companion-native" --no-save --no-package-lock electron@32.2.7 playwright@1.62.1
-      - name: Windows Electron shared notes smoke test
+      - name: Windows Electron shared notes and audio approval smoke test
         shell: pwsh
         run: |
           $env:NODE_PATH = "$env:RUNNER_TEMP/companion-native/node_modules"
