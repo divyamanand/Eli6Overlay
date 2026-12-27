@@ -26,7 +26,11 @@ HTTPS. It does not receive a list of windows or monitors.
    heartbeat, screen lock, suspend or capture interruption stops the action.
 
 The implementation does not change Windows permission or protected-content
-settings. A display that cannot be identified/captured fails closed. Screen
+settings. Electron 32's preliminary media-permission callback is restricted
+to the trusted local Start's short, single-use non-device-media request;
+actual display selection still requires the independent user-gesture and
+exact-display grant. Camera and microphone device permissions remain denied
+in the screen renderer. A display that cannot be identified/captured fails closed. Screen
 sharing is currently integrated for Windows hosts only.
 
 ## Modes

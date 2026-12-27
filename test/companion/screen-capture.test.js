@@ -81,3 +81,28 @@ test('screenshot and video are separately authorized, completed locally, and sto
   clock+=120000;files.reconcile();assert.equal(files.hostStatus(),null);
   await assert.rejects(startCompanion({screenFiles:files}),/native local host approval/);
 });
+
+
+test('Electron 32 one-use display preflight is not a camera or microphone grant',()=>{
+  const {DisplayPermission}=require('../../companion/native/display-permission');
+  let clock=0;const permit=new DisplayPermission({clock:()=>clock,duration:100});
+  assert.equal(permit.request('id','media',{mediaTypes:[]}),false);
+  permit.begin('id');
+  assert.throws(()=>permit.begin('id'),/already/);
+  assert.equal(permit.request('wrong','media',{mediaTypes:[]}),false);
+  assert.equal(permit.request('id','media',{mediaTypes:['video']}),false);
+  assert.equal(permit.request('id','media',{mediaTypes:['audio']}),false);
+  assert.equal(permit.request('id','media',{}),false);
+  assert.equal(permit.request('id','geolocation',{mediaTypes:[]}),false);
+  assert.equal(permit.take('id'),false);
+  assert.equal(permit.request('id','media',{mediaTypes:[]}),true);
+  assert.equal(permit.request('id','media',{mediaTypes:[]}),false);
+  assert.equal(permit.take('wrong'),false);
+  assert.equal(permit.take('id'),true);
+  assert.equal(permit.take('id'),false);
+  permit.begin('new');clock=100;
+  assert.equal(permit.request('new','media',{mediaTypes:[]}),false);
+  permit.revoke('new');permit.begin('next');
+  assert.equal(permit.request('next','media',{mediaTypes:[]}),true);
+  permit.revoke();assert.equal(permit.take('next'),false);
+});

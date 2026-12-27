@@ -17,6 +17,7 @@ const { LiveAudio }=require('../live-audio');
 const { OfflineTranscriptions }=require('../transcription');
 const { TranscriptShares }=require('../transcript-shares');
 const { ScreenCapture,ScreenFiles,modeLabel }=require('../screen-capture');
+const { DisplayPermission }=require('./display-permission');
 
 app.setName('Companion Host');
 
@@ -71,6 +72,7 @@ const screenFiles=new ScreenFiles({
   getControllerId:()=>screenAvailable&&hostVisible()&&performance.now()-rendererSeen<2000?service.hostStatus().controller?.id??null:null,
   onChange:refreshTitle,
 });
+const displayPermission=new DisplayPermission();
 const screenCapture=new ScreenCapture({
   isAllowed:(scopeId,mode,controllerId,displayId)=>{
     if(!screenAvailable||currentDisplay()!==displayId||performance.now()-rendererSeen>=2000||transcriptions.snapshot().active)return false;
@@ -84,7 +86,7 @@ const screenCapture=new ScreenCapture({
     if(host&&!host.isDestroyed()&&!host.webContents.isDestroyed())host.webContents.send('companion:screen-finish',id);
   },
   onStop:({id,scopeId,reason})=>{
-    service.stopScope(scopeId);notice=reason;
+    displayPermission.revoke(id);service.stopScope(scopeId);notice=reason;
     if(host&&!host.isDestroyed()&&!host.webContents.isDestroyed())host.webContents.send('companion:screen-stop',id);
   },
   onChange:refreshTitle,
@@ -314,9 +316,10 @@ function trustedScreenFrame(frame){
   return frame.processId===main.processId&&frame.routingId===main.routingId&&trustedSender({sender:host.webContents,senderFrame:frame});
 }
 function screenPermission(contents,permission,details){
-  if(!screenAvailable||permission!=='display-capture'||!host||contents!==host.webContents||details?.isMainFrame!==true||!trustedScreenFrame(contents.mainFrame))return false;
+  if(!screenAvailable||!host||host.isDestroyed()||contents!==host.webContents||details?.isMainFrame!==true||!trustedScreenFrame(contents.mainFrame))return false;
+  try{if(path.resolve(fileURLToPath(details.requestingUrl))!==path.resolve(hostHtml))return false;}catch{return false;}
   const active=screenCapture.hostStatus();
-  return !!active&&['armed','starting'].includes(active.state);
+  return active?.state==='armed'&&displayPermission.request(active.id,permission,details);
 }
 async function grantScreen(request,callback){
   let reservation=null;
@@ -325,7 +328,7 @@ async function grantScreen(request,callback){
     if(!request.userGesture)throw new Error('A direct local Start gesture is required');
     if(!request.videoRequested||request.audioRequested)throw new Error('Display video only is permitted');
     const armed=screenCapture.hostStatus();
-    if(armed?.state!=='armed')throw new Error('No locally prepared display');
+    if(armed?.state!=='armed'||!displayPermission.take(armed.id))throw new Error('No current one-use local display permission');
     reservation=screenCapture.reserve(armed.id);
     // Enumerate source identifiers only; no other monitor thumbnails.
     const sources=await desktopCapturer.getSources({types:['screen'],thumbnailSize:{width:0,height:0},fetchWindowIcons:false});
@@ -347,6 +350,10 @@ async function screenAction(action,body){
   const state=screenCapture.hostStatus();
   if(!state||state.id!==body.id)throw new Error('Screen approval ended');
   switch(action){
+    case 'begin':{
+      if(state.state!=='armed')throw new Error('Prepare a display action first');
+      displayPermission.begin(state.id);return true;
+    }
     case 'activate':return screenCapture.activate(body.id);
     case 'frame':return screenCapture.publish(body.id,body.data);
     case 'complete':return await screenCapture.complete(body.id,body.data);
@@ -361,7 +368,8 @@ async function start(){
   const config=await configFromArgs(nativeArgs(process.argv,app.getAppPath(),app.isPackaged));
   if(config.help)throw new Error('Use companion/serve.js --help for the transport options.');
   session.defaultSession.setPermissionRequestHandler((contents,permission,callback,details)=>callback(screenPermission(contents,permission,details)));
-  session.defaultSession.setPermissionCheckHandler((contents,permission,_origin,details)=>screenPermission(contents,permission,details));
+  // A read-only permission check must never consume the one-use request.
+  session.defaultSession.setPermissionCheckHandler(()=>false);
   session.defaultSession.setDisplayMediaRequestHandler(grantScreen);
   runtime=await startCompanion({...config,hostHttp:false,service,audioExports:audioAvailable?audioExports:null,liveAudio:audioAvailable?liveAudio:null,transcriptShares:audioAvailable?transcriptShares:null,screenCapture:screenAvailable?screenCapture:null,screenFiles:screenAvailable?screenFiles:null});
   const area=screen.getPrimaryDisplay().workArea;

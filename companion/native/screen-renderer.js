@@ -87,13 +87,17 @@
     item.deadline=setTimeout(()=>finish(item),55000);
     if(item.finishRequested)finish(item);
   }
-  async function start(){
+  async function start(event){
+    if(!event.isTrusted||!navigator.userActivation.isActive)return;
     if(!approved||approved.state!=='armed'||current)return;
     const item={...approved,video:document.createElement('video'),canvas:document.createElement('canvas'),chunks:[],canceled:false};
     current=item;$('screen-start').disabled=true;
     try{
       // Must happen on the explicit local user gesture, not a poll or IPC
       // event. The main process never grants audio in this handler.
+      await call('begin',{id:item.id});
+      if(current!==item||item.canceled)return;
+      if(!navigator.userActivation.isActive)throw new Error('The local Start gesture expired; prepare again');
       const stream=await navigator.mediaDevices.getDisplayMedia({video:true,audio:false});
       if(current!==item||item.canceled){stream.getTracks().forEach(t=>t.stop());return;}
       item.stream=stream;
