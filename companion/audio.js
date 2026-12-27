@@ -8,7 +8,14 @@ const {createInterface}=require('node:readline');
 const {openAudioFile}=require('./audio-file');
 
 const SOURCES=new Map([['microphone','Microphone'],['system-audio','System']]);
-const helperPath=path.join(__dirname,'audio-recorder','bin','Release','net8.0-windows','Companion.AudioRecorder.exe');
+function resolveHelperPath({electron=!!process.versions.electron,defaultApp=process.defaultApp,resourcesPath=process.resourcesPath,dirname=__dirname}={}){
+  if(electron&&!defaultApp){
+    if(typeof resourcesPath!=='string'||!path.isAbsolute(resourcesPath))throw new Error('Missing packaged resources path');
+    return path.join(resourcesPath,'companion-audio-recorder','Companion.AudioRecorder.exe');
+  }
+  return path.join(dirname,'audio-recorder','bin','Release','net8.0-windows','Companion.AudioRecorder.exe');
+}
+const helperPath=resolveHelperPath();
 
 async function recordingPath(root,source){
   if(typeof root!=='string'||!path.isAbsolute(root)||!SOURCES.has(source))throw new Error('Choose a local recording folder and audio source');
@@ -119,4 +126,4 @@ class AudioRecordings {
     this.#finished(r.id);this.#changed();
   }
 }
-module.exports={AudioRecordings,recordingPath,helperPath};
+module.exports={resolveHelperPath,AudioRecordings,recordingPath,helperPath};

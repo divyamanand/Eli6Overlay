@@ -6,7 +6,7 @@ const fs=require('node:fs');
 const path=require('node:path');
 const os=require('node:os');
 const {spawnSync}=require('node:child_process');
-const {helperPath}=require('../../companion/audio');
+const helperPath=process.env.COMPANION_TEST_HELPER||require('../../companion/audio').helperPath;
 const folder=fs.mkdtempSync(path.join(os.tmpdir(),'companion-helper-'));
 try{
   const fixture=path.join(folder,'silence.wav');

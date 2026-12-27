@@ -1,0 +1,8 @@
+{
+  "name": "companion-host",
+  "productName": "Companion Host",
+  "version": "0.1.0-preview",
+  "private": true,
+  "main": "native/main.js",
+  "description": "Visible, locally approved sharing between paired devices"
+}

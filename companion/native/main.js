@@ -18,6 +18,7 @@ const { OfflineTranscriptions }=require('../transcription');
 const { TranscriptShares }=require('../transcript-shares');
 const { ScreenCapture,ScreenFiles,modeLabel }=require('../screen-capture');
 const { DisplayPermission }=require('./display-permission');
+const { SettingsStore,empty,localPath }=require('./settings');
 
 app.setName('Companion Host');
 
@@ -28,6 +29,11 @@ const service=new PairingService({notes,audioStatus:audioAvailable?()=>recording
 let audioFolder=null,screenFolder=null,rendererSeen=-Infinity;
 const screenAvailable=process.platform==='win32';
 const transcriptionTools={ffmpeg:null,whisper:null,model:null};
+let settingsStore=null;
+async function saveSettings(){
+  await settingsStore.save({version:1,audioFolder,screenFolder,transcriptionTools});
+}
+function applySettings(settings){audioFolder=settings.audioFolder;screenFolder=settings.screenFolder;Object.assign(transcriptionTools,settings.transcriptionTools);}
 const recordings=new AudioRecordings({
   isAllowed:(id,source)=>audioAvailable&&hostVisible()&&performance.now()-rendererSeen<2000&&
     service.hostStatus().approved.some(r=>r.id===id&&r.source===source&&r.mode==='record')&&!liveAudio.hasSource(source)&&!transcriptions.snapshot().active,
@@ -202,6 +208,12 @@ async function localAction(action,body={}){
   let result;
   switch(action){
     case 'status':break;
+    case 'copy-controller-url':
+      clipboard.writeText(runtime.controllerUrl);notice='Controller address copied.';break;
+    case 'reset-preferences':{
+      if(recordings.snapshot().active.length||liveAudio.hostStatus().length||transcriptions.snapshot().active||screenCapture.hostStatus()||screenFiles.snapshot().saving)throw new Error('Stop capture and transcription before clearing preferences');
+      await settingsStore.save(empty());applySettings(empty());notice='Local path preferences cleared. Saved media was not deleted.';break;
+    }
     case 'invite':result=service.issueInvite();notice='';break;
     case 'approve-pair':service.approvePair(body.id);notice='';break;
     case 'deny-pair':service.denyPair(body.id);break;
@@ -218,7 +230,10 @@ async function localAction(action,body={}){
     case 'choose-screen-folder':{
       if(!screenAvailable||screenCapture.hostStatus()||recordings.snapshot().active.length||liveAudio.hostStatus().length||transcriptions.snapshot().active||screenFiles.snapshot().saving)throw new Error('Stop current capture before choosing a screen file folder');
       const selected=await dialog.showOpenDialog(host,{title:'Choose local screenshot and video folder',properties:['openDirectory','createDirectory']});
-      if(!selected.canceled&&selected.filePaths.length===1&&hostVisible())screenFolder=selected.filePaths[0];
+      if(!selected.canceled&&selected.filePaths.length===1&&hostVisible()){
+        if(!localPath(selected.filePaths[0]))throw new Error('Choose a local absolute path');
+        screenFolder=selected.filePaths[0];await saveSettings();
+      }
       break;
     }
     case 'arm-screen':{
@@ -234,7 +249,10 @@ async function localAction(action,body={}){
     case 'choose-recording-folder':{
       if(!audioAvailable||recordings.snapshot().active.length||liveAudio.hostStatus().length||transcriptions.snapshot().active||screenCapture.hostStatus())throw new Error('Folder selection unavailable during capture, transcription or without the Windows recorder');
       const selected=await dialog.showOpenDialog(host,{title:'Choose a local audio recording folder',properties:['openDirectory','createDirectory']});
-      if(!selected.canceled&&selected.filePaths.length===1&&hostVisible())audioFolder=selected.filePaths[0];
+      if(!selected.canceled&&selected.filePaths.length===1&&hostVisible()){
+        if(!localPath(selected.filePaths[0]))throw new Error('Choose a local absolute path');
+        audioFolder=selected.filePaths[0];await saveSettings();
+      }
       break;
     }
     case 'offer-audio':{
@@ -251,7 +269,10 @@ async function localAction(action,body={}){
       if(!Object.hasOwn(transcriptionTools,kind))throw new Error('Unknown local transcription tool');
       const selected=await dialog.showOpenDialog(host,{title:kind==='model'?'Select local Whisper model':'Select trusted local '+kind+' executable',
         properties:['openFile'],filters:kind==='model'?[{name:'Whisper model',extensions:['bin']}]:[{name:'Executable',extensions:['exe']}]});
-      if(!selected.canceled&&selected.filePaths.length===1&&hostVisible())transcriptionTools[kind]=selected.filePaths[0];
+      if(!selected.canceled&&selected.filePaths.length===1&&hostVisible()){
+        if(!localPath(selected.filePaths[0]))throw new Error('Choose a local absolute path');
+        transcriptionTools[kind]=selected.filePaths[0];await saveSettings();
+      }
       break;
     }
     case 'start-transcription':{
@@ -303,7 +324,7 @@ async function localAction(action,body={}){
     default:throw new Error('Unknown host action');
   }
   syncNotes();recordings.reconcile();audioExports.reconcile();liveAudio.reconcile();transcriptions.reconcile();transcriptShares.reconcile();screenCapture.reconcile();screenFiles.reconcile();
-  return{state:service.hostStatus(),screen:{available:screenAvailable,folder:screenFolder,active:screenCapture.hostStatus(),...screenFiles.snapshot()},audio:{available:audioAvailable,folder:audioFolder,...recordings.snapshot(),share:audioExports.hostStatus(),live:liveAudio.hostStatus()},transcription:{available:audioAvailable,tools:{...transcriptionTools},...transcriptions.snapshot(),share:transcriptShares.hostStatus()},controllerUrl:runtime.controllerUrl,notice,result};
+  return{state:service.hostStatus(),screen:{available:screenAvailable,folder:screenFolder,active:screenCapture.hostStatus(),...screenFiles.snapshot()},audio:{available:audioAvailable,folder:audioFolder,...recordings.snapshot(),share:audioExports.hostStatus(),live:liveAudio.hostStatus()},transcription:{available:audioAvailable,tools:{...transcriptionTools},...transcriptions.snapshot(),share:transcriptShares.hostStatus()},controllerUrl:runtime.controllerUrl,settingsFile:settingsStore.filename,notice,result};
 }
 function trustedSender(event){
   if(!host||host.isDestroyed()||event.sender!==host.webContents||!event.senderFrame||event.senderFrame.parent!==null)return false;
@@ -365,6 +386,9 @@ async function screenAction(action,body){
   }
 }
 async function start(){
+  settingsStore=new SettingsStore(app.getPath('userData'));
+  const loaded=await settingsStore.load();
+  applySettings(loaded.settings);notice=loaded.warning;
   const config=await configFromArgs(nativeArgs(process.argv,app.getAppPath(),app.isPackaged));
   if(config.help)throw new Error('Use companion/serve.js --help for the transport options.');
   session.defaultSession.setPermissionRequestHandler((contents,permission,callback,details)=>callback(screenPermission(contents,permission,details)));

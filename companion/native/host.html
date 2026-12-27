@@ -15,13 +15,14 @@
 </div>
 <div class="notice">Keep this window visible during sharing. Audio recording requires local approval and a separate Start action. Minimizing or closing revokes sharing. Live listening also requires approval, local Enable, and a listener action. Screen sharing is separate and requires local Prepare and Start. Keep the controls on the display you intend to share.</div>
 <section><h2>Connect your controller</h2><label for="controller-url">Controller address</label><input id="controller-url" readonly>
+<button id="copy-controller-url" type="button" class="secondary">Copy controller address</button><p id="connection-help" class="sub"></p>
 <button id="invite" type="button">Create invitation</button>
 <div id="invite-box" hidden><label for="invite-code">One-time pairing invitation</label><input id="invite-code" readonly><p id="invite-time" class="sub"></p></div>
 <div id="pairing"></div>
 </section>
 <section><h2>Awaiting approval</h2><div id="pending"></div></section>
 <section><h2>Audio storage</h2><p id="audio-availability" class="sub"></p><label for="recording-folder">Local save folder</label><input id="recording-folder" readonly placeholder="No folder selected"><button id="choose-folder" type="button" class="secondary">Choose folder</button></section>
-<section id="transcription-config" hidden><h2>Optional offline transcription</h2><p class="sub">Select trusted local executables and a Whisper model once per app session. Only completed, individually approved WAVs can be transcribed.</p>
+<section id="transcription-config" hidden><h2>Optional offline transcription</h2><p class="sub">Select trusted local executables and a Whisper model once on this computer. Only completed, individually approved WAVs can be transcribed.</p>
 <label for="tool-ffmpeg">FFmpeg executable</label><input id="tool-ffmpeg" readonly placeholder="Not selected"><button type="button" class="secondary" data-tool="ffmpeg">Choose FFmpeg</button>
 <label for="tool-whisper">whisper-cli executable</label><input id="tool-whisper" readonly placeholder="Not selected"><button type="button" class="secondary" data-tool="whisper">Choose whisper-cli</button>
 <label for="tool-model">Local model (.bin)</label><input id="tool-model" readonly placeholder="Not selected"><button type="button" class="secondary" data-tool="model">Choose model</button>
@@ -31,5 +32,6 @@
 <section><h2>Currently approved</h2><div id="approved"></div><p id="notes-status" class="sub"></p></section>
 <section><h2>Recordings this app session</h2><p class="sub">Only a completed file you explicitly share can be received by the current paired device. A received copy cannot be recalled.</p><div id="recording-files"></div></section>
 <section id="transcript-result" hidden><h2>Review transcript</h2><p id="transcript-result-label" class="sub"></p><label for="transcript-text">Recognized text</label><textarea id="transcript-text" rows="8" readonly></textarea><div id="transcript-actions" class="transcript-actions"></div><p class="sub">Review for errors before sharing or saving. A received copy cannot be recalled.</p></section>
+<section><h2>Local preferences</h2><p class="sub">Only selected file paths are remembered. Pairing and sharing approvals reset on every launch.</p><p class="sub file-path" id="settings-file"></p><button type="button" id="reset-preferences" class="secondary">Clear saved paths</button></section>
 <p id="feedback" role="status" aria-live="polite"></p>
 </main></body></html>

@@ -11,8 +11,9 @@ async function until(check,timeout=10000){
 }
 
 (async()=>{
-  const executablePath=require('electron');
-  const desktop=await _electron.launch({executablePath,args:[path.resolve(__dirname,'../../companion/native')]});
+  const packaged=process.env.COMPANION_TEST_EXE;
+  const executablePath=packaged||require('electron');
+  const desktop=await _electron.launch({executablePath,args:packaged?[]:[path.resolve(__dirname,'../../companion/native')]});
   try{
     const host=await desktop.firstWindow();
     await host.getByText('Ready',{exact:true}).waitFor();
