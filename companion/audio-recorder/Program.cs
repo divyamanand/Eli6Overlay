@@ -35,6 +35,12 @@ internal static class Program
                 Report("finished");
                 return 0;
             }
+            if (args.Length == 1 && args[0] == "--live-self-test") return LiveCapture.SelfTest();
+            if (args.Length == 2 && args[0] == "--live" && args[1] is ("microphone" or "system-audio"))
+            {
+                if (!Console.IsInputRedirected) throw new InvalidOperationException("A local host lease is required.");
+                return await LiveCapture.Run(args[1]);
+            }
             if (args.Length != 4 || args[0] != "--source" || args[2] != "--output" ||
                 args[1] is not ("microphone" or "system-audio"))
                 throw new ArgumentException("Expected --source microphone|system-audio --output <absolute WAV path>.");
@@ -43,7 +49,9 @@ internal static class Program
         }
         catch (Exception ex)
         {
-            Report("error", ex.Message);
+            if (args.Length > 0 && args[0].StartsWith("--live", StringComparison.Ordinal))
+                Console.Error.WriteLine(JsonSerializer.Serialize(new { state = "error", message = ex.Message }));
+            else Report("error", ex.Message);
             return 1;
         }
     }

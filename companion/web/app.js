@@ -6,6 +6,7 @@ let token = null, busy = false, refreshing = false;
 let epoch = 0;
 let notesDirty=false,notesRevision=null,notesRequestId=null,notesFormVersion=0;
 let currentAudioShare=null,audioReceive=null,receivedAudio=null;
+let currentLive=[];const liveSessions=new Map();
 const MAX_AUDIO_BYTES=256*1024*1024+65536;
 const sourceNames = { 'system-audio':'System audio', microphone:'Microphone', screen:'Screen', notes:'Shared notes' };
 const modes = { 'system-audio':['listen','record','transcribe'], microphone:['listen','record','transcribe'], screen:['preview','record','screenshot'], notes:['edit'] };
@@ -158,6 +159,90 @@ async function receiveAudio(){
   }
 }
 
+function closeLive(id){
+  const item=liveSessions.get(id);if(!item)return;
+  liveSessions.delete(id);item.abort.abort();item.player?.close();
+  item.context.close().catch(()=>{});
+}
+function clearLive(){
+  for(const id of liveSessions.keys())closeLive(id);
+  currentLive=[];
+}
+function renderLive(rows=currentLive){
+  currentLive=rows;
+  for(const id of liveSessions.keys())if(!rows.some(r=>r.id===id&&r.state!=='stopping'))closeLive(id);
+  const container=$('live-sources');
+  const signature=JSON.stringify(rows.map(r=>({...r,client:liveSessions.get(r.id)?.state})));
+  if(container.dataset.signature===signature)return;
+  container.dataset.signature=signature;container.replaceChildren();
+  if(!rows.length){
+    const p=document.createElement('p');p.className='empty';p.textContent='No live audio source enabled by the host.';container.append(p);
+    return;
+  }
+  for(const row of rows){
+    const item=liveSessions.get(row.id);
+    const wrap=document.createElement('div');wrap.className='request-row';
+    const details=document.createElement('div'),name=document.createElement('strong'),state=document.createElement('p');
+    name.textContent=sourceNames[row.source]||'Audio';
+    state.textContent=item?.state||(row.state==='ready'?'Ready to listen':row.state);
+    details.append(name,state);wrap.append(details);
+    if(row.state==='ready'&&!item){
+      const button=document.createElement('button');button.type='button';button.textContent='Listen to '+(sourceNames[row.source]||'audio');
+      button.addEventListener('click',()=>listenLive(row.id));wrap.append(button);
+    }else if(item||row.state!=='stopping'){
+      const button=document.createElement('button');button.type='button';button.className='danger';button.textContent='Stop listening';
+      button.addEventListener('click',()=>stopListening(row.id));wrap.append(button);
+    }
+    container.append(wrap);
+  }
+}
+async function stopListening(id){
+  closeLive(id);renderLive(currentLive.filter(r=>r.id!==id));
+  const auth=token;
+  try{if(auth)await api('cancel',{id},auth);if(token===auth)await controllerRefresh();}
+  catch(error){if(token===auth)feedback(error.message,true);}
+}
+async function listenLive(id){
+  if(!token||liveSessions.has(id)||!currentLive.some(r=>r.id===id&&r.state==='ready'))return;
+  let item;
+  try{
+    // Create/resume directly in the user's click handler, before network IO.
+    const AudioContext=window.AudioContext||window.webkitAudioContext;
+    if(!AudioContext)throw new Error('This browser does not support live audio playback');
+    const context=new AudioContext();
+    item={context,token,abort:new AbortController(),state:'Connecting…',player:null};
+    liveSessions.set(id,item);renderLive();
+    await context.resume();
+    if(liveSessions.get(id)!==item)return;
+    if(context.state!=='running')throw new Error('Browser audio playback could not start');
+    const response=await fetch('/api/controller/audio-live',{method:'POST',cache:'no-store',
+      headers:{'Content-Type':'application/json',Authorization:'Bearer '+item.token},
+      body:JSON.stringify({id}),signal:item.abort.signal});
+    if(!response.ok){const data=await response.json().catch(()=>null);throw new Error(data?.error||'Live audio request failed');}
+    if(response.headers.get('Content-Type')!=='application/octet-stream'||response.headers.get('X-Audio-Encoding')!=='pcm-s16le'||!response.body)
+      throw new Error('Unexpected live audio response');
+    if(liveSessions.get(id)!==item||token!==item.token)return;
+    item.player=new LivePcmPlayer(context,Number(response.headers.get('X-Audio-Sample-Rate')),Number(response.headers.get('X-Audio-Channels')));
+    item.state='Listening live';renderLive();
+    const reader=response.body.getReader();
+    try{
+      while(liveSessions.get(id)===item){
+        const {done,value}=await reader.read();if(done)break;
+        if(liveSessions.get(id)!==item)break;
+        item.player.push(value);
+      }
+    }finally{reader.releaseLock();}
+  }catch(error){
+    if(!item||liveSessions.get(id)===item)feedback(error.message,true);
+  }finally{
+    if(item&&liveSessions.get(id)===item){
+      // No automatic reconnection; a fresh request and host Enable is needed.
+      const auth=item.token;closeLive(id);renderLive(currentLive.filter(r=>r.id!==id));
+      if(token===auth)api('cancel',{id},auth).catch(()=>{});
+    }
+  }
+}
+
 function controllerRender(state) {
   $('controller-login').hidden=true;
   $('controller-dashboard').hidden=false;
@@ -172,6 +257,8 @@ function controllerRender(state) {
   renderNotes(state);
   $('audio-panel').hidden=!state.localAudioAvailable&&!state.audioShare;
   renderAudio(state.audioShare);
+  $('live-panel').hidden=!state.liveAudioAvailable;
+  renderLive(state.liveAudio||[]);
   const existing = [...state.pending,...state.approved];
   for (const button of $('source-list').querySelectorAll('button')) {
     button.disabled=existing.some(item=>item.source===button.dataset.source && item.mode===button.dataset.mode);
@@ -187,7 +274,7 @@ function controllerRender(state) {
 }
 
 function controllerReset() {
-  clearReceivedAudio();currentAudioShare=null;
+  clearReceivedAudio();currentAudioShare=null;clearLive();
   epoch++; token=null;notesDirty=false;notesRevision=null;notesRequestId=null;
   if($('notes-panel')){$('notes-panel').hidden=true;$('notes-text').value='';}
   $('controller-login').hidden=false; $('controller-dashboard').hidden=true; $('action-area').hidden=true;
@@ -231,7 +318,7 @@ if (role==='host') {
   });
 } else {
   $('audio-receive').addEventListener('click',receiveAudio);
-  window.addEventListener('pagehide',clearReceivedAudio);
+  window.addEventListener('pagehide',()=>{clearReceivedAudio();clearLive();});
   for (const [source,actions] of Object.entries(modes)) {
     const card=document.createElement('div'); card.className='source-card';card.dataset.sourceCard=source;
     if(source==='notes')card.hidden=true;

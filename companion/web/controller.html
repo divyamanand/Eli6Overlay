@@ -2,12 +2,12 @@
 <html lang="en">
 <head>
   <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-  <title>Companion · Controller</title><link rel="stylesheet" href="/app.css"><script src="/app.js" defer></script>
+  <title>Companion · Controller</title><link rel="stylesheet" href="/app.css"><script src="/live-player.js" defer></script><script src="/app.js" defer></script>
 </head>
 <body data-role="controller">
 <main>
   <header><div><p class="eyebrow">COMPANION / CONTROLLER</p><h1>Control center</h1><p class="sub">Send requests to your approved host session.</p></div><span class="pill" id="connection">Disconnected</span></header>
-  <div class="notice" role="status">Shared notes and local audio recording require native host approval. Completed WAV files can be shared explicitly by the host. Live audio, transcription and screen capture are not connected.</div>
+  <div class="notice" role="status">Shared notes and local audio recording require native host approval. Completed WAV files can be shared explicitly by the host. Live audio requires a separate local Enable action. Transcription and screen capture are not connected.</div>
   <section id="controller-login" class="panel">
     <h2>Connect a device</h2>
     <form id="pair-form"><label for="device-name">Device name</label><input id="device-name" maxlength="80" required placeholder="My laptop"><label for="pair-code">One-time invitation</label><input id="pair-code" type="password" autocomplete="off" spellcheck="false" required placeholder="Invitation from host"><button type="submit">Request pairing</button></form>
@@ -29,6 +29,11 @@
           <div class="notes-visibility"><label for="notes-visible">Show notes window</label><input type="checkbox" id="notes-visible"></div>
         </div>
         <button type="button" id="notes-apply">Apply changes</button>
+      </section>
+      <section class="panel" id="live-panel" hidden>
+        <h2>Live audio</h2>
+        <p class="sub">Listen only to a source explicitly enabled on the visible host. Listening does not save a recording.</p>
+        <div id="live-sources"></div>
       </section>
       <section class="panel" id="audio-panel" hidden>
         <h2>Shared audio recording</h2>

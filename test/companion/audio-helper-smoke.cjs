@@ -31,5 +31,16 @@ try{
     assert.equal(fs.existsSync(output),false);
     assert.equal(fs.existsSync(output+'.partial'),false);
   }
-  console.log('Windows helper smoke passed: WAV writer, exclusive creation and capture rejected without a local lease.');
+  const binary=args=>spawnSync(helperPath,args,{input:Buffer.alloc(0),timeout:15000,windowsHide:true});
+  const live=binary(['--live-self-test']);
+  assert.equal(live.status,0,live.stderr.toString());
+  assert.deepEqual(live.stdout,Buffer.from([0,128,255,127,0,0,0,64]));
+  const format=JSON.parse(live.stderr.toString().trim());
+  assert.deepEqual(format,{state:'format',sampleRate:48000,channels:2,encoding:'pcm-s16le'});
+  for(const source of ['microphone','system-audio']){
+    const denied=binary(['--live',source]);
+    assert.equal(denied.status,1,denied.stderr.toString());
+    assert.equal(denied.stdout.length,0);
+  }
+  console.log('Windows helper smoke passed: WAV writer, PCM conversion, exclusive creation and recording/listening rejected without a local lease.');
 }finally{fs.rmSync(folder,{force:true,recursive:true});}

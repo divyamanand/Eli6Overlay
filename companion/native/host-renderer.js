@@ -3,9 +3,10 @@ const $=id=>document.getElementById(id);
 const labels={'system-audio':'System audio',microphone:'Microphone',screen:'Screen',notes:'Shared notes'};
 let busy=false,polling=false,invitation=null,generation=0,shareId=null;
 const audioSource=r=>['microphone','system-audio'].includes(r.source)&&r.mode==='record';
-function button(label,action,id,style=''){
+const listenSource=r=>['microphone','system-audio'].includes(r.source)&&r.mode==='listen';
+function button(label,action,id,style='',extra={}){
   const b=document.createElement('button');b.type='button';b.textContent=label;b.className=style;
-  b.addEventListener('click',()=>perform(action,{id}));return b;
+  b.addEventListener('click',()=>perform(action,{id,...extra}));return b;
 }
 function list(target,rows,actions,empty,details=null){
   const key=JSON.stringify(rows);if(target.dataset.key===key)return;target.dataset.key=key;target.replaceChildren();
@@ -13,8 +14,8 @@ function list(target,rows,actions,empty,details=null){
   for(const r of rows){
     const item=document.createElement('div');item.className='row';
     const title=document.createElement('strong');title.textContent=r.deviceName||labels[r.source]||r.source;
-    const detail=document.createElement('p');detail.className='sub';detail.textContent=r.deviceName?(r.peerAddress||'Local peer'):(details?details(r):r.source==='notes'?'Edit this shared notes window only':audioSource(r)?'Record audio on the host after local Start':r.mode+' · simulation only');
-    const controls=document.createElement('div');for(const a of (typeof actions==='function'?actions(r):actions))controls.append(button(a[0],a[1],r.id,a[2]));
+    const detail=document.createElement('p');detail.className='sub';detail.textContent=r.deviceName?(r.peerAddress||'Local peer'):(details?details(r):r.source==='notes'?'Edit this shared notes window only':audioSource(r)?'Record audio on the host after local Start':listenSource(r)?'Live audio requires local Enable and an explicit listener action':r.mode+' · simulation only');
+    const controls=document.createElement('div');for(const a of (typeof actions==='function'?actions(r):actions))controls.append(button(a[0],a[1],r.id,a[2],a[3]));
     item.append(title,detail,controls);target.append(item);
   }
 }
@@ -22,11 +23,12 @@ function render(result){
   const s=result.state,a=result.audio;
   $('controller-url').value=result.controllerUrl;
   const indicator=$('record-indicator');
-  indicator.hidden=!a.active.length;
-  indicator.textContent=a.active.map(r=>labels[r.source]+' · '+r.state.toUpperCase()).join(' / ');
+  indicator.hidden=!a.active.length&&!a.live.length;
+  indicator.textContent=[...a.active.map(r=>labels[r.source]+' RECORD · '+r.state.toUpperCase()),
+    ...a.live.map(r=>labels[r.source]+' LIVE · '+r.state.toUpperCase())].join(' / ');
   $('audio-availability').textContent=a.available?'Windows recorder available. Each recording is saved locally, independently, with a 10-minute limit.':'Windows audio recorder is not built or unavailable on this device.';
   $('recording-folder').value=a.folder||'';
-  $('choose-folder').disabled=!a.available||a.active.length>0;
+  $('choose-folder').disabled=!a.available||a.active.length>0||a.live.length>0;
   shareId=a.share?.id||null;
   $('share-controls').hidden=!a.share;
   $('share-indicator').textContent=a.share?(labels[a.share.source]+' WAV · '+a.share.state.toUpperCase()+
@@ -59,20 +61,24 @@ function render(result){
   }
   $('status').textContent=s.controller?'Paired: '+s.controller.deviceName:'Ready';
   $('invite').disabled=!!(s.pairing||s.controller)||!s.hostPresent;
-  $('revoke').disabled=!(s.inviteOutstanding||s.controller||s.pairing||a.active.length);
+  $('revoke').disabled=!(s.inviteOutstanding||s.controller||s.pairing||a.active.length||a.live.length);
   if(result.result?.code)invitation=result.result.code;
   if(!s.inviteOutstanding)invitation=null;
   $('invite-box').hidden=!invitation;$('invite-code').value=invitation||'';
   $('invite-time').textContent=Math.max(0,Math.ceil(s.inviteRemainingMs/1000))+'s remaining';
   list($('pairing'),s.pairing?[s.pairing]:[],[['Approve device','approve-pair'],['Deny','deny-pair','secondary']],'No pending device.');
   list($('pending'),s.pending,[['Approve','approve-scope'],['Deny','deny-scope','secondary']],'No pending requests.');
-  const approved=s.approved.map(r=>({...r,recordable:a.available&&!!a.folder&&audioSource(r)&&!a.active.some(x=>x.source===r.source),
-    recording:a.active.find(x=>x.id===r.id)?.state||null}));
+  const approved=s.approved.map(r=>({...r,recordable:a.available&&!!a.folder&&audioSource(r)&&!a.active.some(x=>x.source===r.source)&&!a.live.some(x=>x.source===r.source),
+    listenable:a.available&&!!s.controller&&listenSource(r)&&!a.active.some(x=>x.source===r.source)&&!a.live.some(x=>x.source===r.source),
+    sourceBusy:a.active.some(x=>x.source===r.source)||a.live.some(x=>x.source===r.source),recipient:s.controller?.id,
+    recording:a.active.find(x=>x.id===r.id)?.state||null,liveState:a.live.find(x=>x.id===r.id)?.state||null}));
   list($('approved'),approved,r=>[
     ...(r.recordable?[['Start recording','start-recording']]:[]),
+    ...(r.listenable?[['Enable live listening','enable-live','',{controllerId:r.recipient}]]:[]),
     ['Stop','stop-scope','secondary']
   ],'No approved requests.',r=>r.source==='notes'?'Edit this shared notes window only':
-    audioSource(r)?(r.recording||(!a.available?'Recorder unavailable':!a.folder?'Choose the local save folder':'Waiting for local Start')):r.mode+' · simulation only');
+    audioSource(r)?(r.recording||(!a.available?'Recorder unavailable':r.sourceBusy?'Source busy':!a.folder?'Choose the local save folder':'Waiting for local Start')):
+    listenSource(r)?(r.liveState||(!a.available?'Live audio unavailable':r.sourceBusy?'Source busy':'Waiting for local Enable')):r.mode+' · simulation only');
   $('notes-status').textContent=s.notes?.enabled?(s.notes.visible?'Shared notes window visible.':'Shared notes window minimized.'):'Shared notes are not enabled.';
   $('feedback').textContent=result.notice||'';
 }
