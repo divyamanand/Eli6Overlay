@@ -17,10 +17,10 @@ async function makeSilence(directory,bytes=32000){
   return{file,data};
 }
 
-async function exportFixture(t,{bytes=32000,env={}}={}){
+async function exportFixture(t,{bytes=32000,env={},fixtureName='audio-export-fixture.js'}={}){
   const root=await fs.mkdtemp(path.join(os.tmpdir(),'companion-export-'));
   const wav=await makeSilence(root,bytes);
-  const child=fork(path.join(__dirname,'audio-export-fixture.js'),[],{env:{...process.env,TEST_WAV:wav.file,...env},stdio:['ignore','ignore','ignore','ipc']});
+  const child=fork(path.join(__dirname,fixtureName),[],{env:{...process.env,TEST_WAV:wav.file,...env},stdio:['ignore','ignore','ignore','ipc']});
   let next=0;
   async function local(action,params={}){
     const id=++next;

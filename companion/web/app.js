@@ -7,6 +7,7 @@ let epoch = 0;
 let notesDirty=false,notesRevision=null,notesRequestId=null,notesFormVersion=0;
 let currentAudioShare=null,audioReceive=null,receivedAudio=null;
 let currentLive=[];const liveSessions=new Map();
+let currentTranscriptShare=null,receivedTranscript=null;
 const MAX_AUDIO_BYTES=256*1024*1024+65536;
 const sourceNames = { 'system-audio':'System audio', microphone:'Microphone', screen:'Screen', notes:'Shared notes' };
 const modes = { 'system-audio':['listen','record','transcribe'], microphone:['listen','record','transcribe'], screen:['preview','record','screenshot'], notes:['edit'] };
@@ -243,6 +244,39 @@ async function listenLive(id){
   }
 }
 
+function clearTranscript(){
+  if(receivedTranscript)URL.revokeObjectURL(receivedTranscript.url);
+  receivedTranscript=null;currentTranscriptShare=null;
+  if($('transcript-text'))$('transcript-text').value='';
+  if($('transcript-download')){$('transcript-download').removeAttribute('href');$('transcript-download').removeAttribute('download');}
+  if($('transcript-received'))$('transcript-received').hidden=true;
+}
+function renderTranscript(share){
+  if(currentTranscriptShare?.id!==share?.id)clearTranscript();
+  currentTranscriptShare=share||null;
+  $('transcript-receive').hidden=!share||share.state!=='ready'||!!receivedTranscript;
+  $('transcript-received').hidden=!receivedTranscript;
+  $('transcript-status').textContent=!share?'No transcript shared by the host.':
+    (sourceNames[share.source]||'Audio')+' · '+(receivedTranscript?'Received':share.state==='ready'?'Ready to receive':'Already sent; ask the host to share again');
+}
+async function receiveTranscript(){
+  const share=currentTranscriptShare,auth=token;
+  if(!auth||!share||share.state!=='ready'||receivedTranscript)return;
+  const result=await api('transcript-receive',{id:share.id},auth);
+  if(token!==auth||currentTranscriptShare?.id!==share.id)return;
+  if(result.id!==share.id||typeof result.text!=='string'||new TextEncoder().encode(result.text).length!==share.size||share.size>65536)
+    throw new Error('Unexpected transcript response');
+  const url=URL.createObjectURL(new Blob([result.text+'\n'],{type:'text/plain;charset=utf-8'}));
+  receivedTranscript={id:share.id,text:result.text,url};
+  $('transcript-text').value=result.text;$('transcript-download').href=url;$('transcript-download').download=share.name;
+  renderTranscript({...share,state:'sent'});feedback('Transcript received. Copy or download it when ready.');
+}
+async function copyTranscript(){
+  if(!receivedTranscript)return;
+  try{await navigator.clipboard.writeText(receivedTranscript.text);feedback('Transcript copied. Paste it in the application you choose.');}
+  catch{$('transcript-text').focus();$('transcript-text').select();feedback('Text selected. Press Ctrl+C or Command+C to copy.');}
+}
+
 function controllerRender(state) {
   $('controller-login').hidden=true;
   $('controller-dashboard').hidden=false;
@@ -259,6 +293,8 @@ function controllerRender(state) {
   renderAudio(state.audioShare);
   $('live-panel').hidden=!state.liveAudioAvailable;
   renderLive(state.liveAudio||[]);
+  $('transcript-panel').hidden=!state.transcriptAvailable;
+  renderTranscript(state.transcriptShare);
   const existing = [...state.pending,...state.approved];
   for (const button of $('source-list').querySelectorAll('button')) {
     button.disabled=existing.some(item=>item.source===button.dataset.source && item.mode===button.dataset.mode);
@@ -274,7 +310,7 @@ function controllerRender(state) {
 }
 
 function controllerReset() {
-  clearReceivedAudio();currentAudioShare=null;clearLive();
+  clearReceivedAudio();currentAudioShare=null;clearLive();clearTranscript();
   epoch++; token=null;notesDirty=false;notesRevision=null;notesRequestId=null;
   if($('notes-panel')){$('notes-panel').hidden=true;$('notes-text').value='';}
   $('controller-login').hidden=false; $('controller-dashboard').hidden=true; $('action-area').hidden=true;
@@ -318,7 +354,9 @@ if (role==='host') {
   });
 } else {
   $('audio-receive').addEventListener('click',receiveAudio);
-  window.addEventListener('pagehide',()=>{clearReceivedAudio();clearLive();});
+  $('transcript-receive').addEventListener('click',()=>run(receiveTranscript));
+  $('transcript-copy').addEventListener('click',copyTranscript);
+  window.addEventListener('pagehide',()=>{clearReceivedAudio();clearLive();clearTranscript();});
   for (const [source,actions] of Object.entries(modes)) {
     const card=document.createElement('div'); card.className='source-card';card.dataset.sourceCard=source;
     if(source==='notes')card.hidden=true;

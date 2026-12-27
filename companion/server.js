@@ -8,6 +8,7 @@ const { createHash, randomBytes, timingSafeEqual } = require('node:crypto');
 const { PairingService } = require('./pairing');
 const { AudioExports } = require('./audio-exports');
 const { LiveAudio } = require('./live-audio');
+const { TranscriptShares } = require('./transcript-shares');
 
 const { LOOPBACK, privateAddress, validPort, controllerTransport, endpoint } = require('./transport');
 const { RequestLimiter } = require('./rate-limit');
@@ -71,10 +72,11 @@ const CONTROLLER_ROUTES = Object.freeze({
   '/api/controller/leave': (svc, b, token, peer) => svc.leave(token,peer),
 });
 
-async function startCompanion({ hostPort = 0, controllerPort = 0, controllerTls = null, hostHttp = true, service = new PairingService(), audioExports = null, liveAudio = null } = {}) {
+async function startCompanion({ hostPort = 0, controllerPort = 0, controllerTls = null, hostHttp = true, service = new PairingService(), audioExports = null, liveAudio = null, transcriptShares = null } = {}) {
   if(typeof hostHttp!=='boolean')throw new Error('Invalid host HTTP mode');
   if(audioExports!==null&&(!(audioExports instanceof AudioExports)||hostHttp))throw new Error('Audio export requires native local host approval');
   if(liveAudio!==null&&(!(liveAudio instanceof LiveAudio)||hostHttp))throw new Error('Live audio requires native local host approval');
+  if(transcriptShares!==null&&(!(transcriptShares instanceof TranscriptShares)||hostHttp))throw new Error('Transcript sharing requires native local host approval');
   if(hostHttp&&service.hostStatus().notesAvailable)throw new Error('Shared notes require native host control, not a web host listener');
   if (!validPort(hostPort) || !validPort(controllerPort)) throw new Error('Invalid HTTP or HTTPS port');
   const transport = controllerTransport(controllerTls);
@@ -112,7 +114,8 @@ async function startCompanion({ hostPort = 0, controllerPort = 0, controllerTls 
       const claim = role === 'controller' && url === '/api/controller/claim';
       const transfer = role==='controller'&&audioExports!==null&&url==='/api/controller/audio-download';
       const live = role==='controller'&&liveAudio!==null&&url==='/api/controller/audio-live';
-      if (!claim && !transfer && !live && !Object.hasOwn(routes, url)) return send(res, 404, { error: 'Unknown route' });
+      const transcript = role==='controller'&&transcriptShares!==null&&url==='/api/controller/transcript-receive';
+      if (!claim && !transfer && !live && !transcript && !Object.hasOwn(routes, url)) return send(res, 404, { error: 'Unknown route' });
       if (claim && !claimAttempts.allow(peer)) return send(res,429,{error:'Too many invitation attempts; wait before retrying'});
 
       const token = authToken(req);
@@ -123,6 +126,11 @@ async function startCompanion({ hostPort = 0, controllerPort = 0, controllerTls 
 
       try {
         const body = await readBody(req);
+        if(transcript){
+          if(Object.keys(body).length!==1||typeof body.id!=='string')throw new Error('Expected a transcript share ID');
+          const data=transcriptShares.receive(body.id,service.controllerId(token,peer));
+          send(res,200,{ok:true,data});return;
+        }
         if(live){
           if(Object.keys(body).length!==1||typeof body.id!=='string')throw new Error('Expected a locally enabled listen scope ID');
           await liveAudio.subscribe(body.id,service.controllerId(token,peer),res,securityHeaders());
@@ -138,8 +146,10 @@ async function startCompanion({ hostPort = 0, controllerPort = 0, controllerTls 
           data.audioShare=data.state==='paired'&&audioExports?audioExports.controllerStatus(service.controllerId(token,peer)):null;
           data.liveAudioAvailable=data.state==='paired'&&liveAudio!==null;
           data.liveAudio=data.liveAudioAvailable?liveAudio.controllerStatus(service.controllerId(token,peer)):[];
+          data.transcriptAvailable=data.state==='paired'&&transcriptShares!==null;
+          data.transcriptShare=data.transcriptAvailable?transcriptShares.controllerStatus(service.controllerId(token,peer)):null;
         }
-        audioExports?.reconcile();liveAudio?.reconcile();
+        audioExports?.reconcile();liveAudio?.reconcile();transcriptShares?.reconcile();
         send(res, 200, { ok:true, data });
       } catch (error) {
         // Do not echo request bodies, access tokens, or stack traces.
@@ -165,7 +175,7 @@ async function startCompanion({ hostPort = 0, controllerPort = 0, controllerTls 
 
   try { if(host)await listen(host,hostPort,LOOPBACK); await listen(controller,controllerPort,transport.address); }
   catch (err) { await Promise.all([closeServer(host),closeServer(controller)]); throw err; }
-  const timer = setInterval(() => {service.expire();audioExports?.reconcile();liveAudio?.reconcile();},audioExports||liveAudio?250:1000);
+  const timer = setInterval(() => {service.expire();audioExports?.reconcile();liveAudio?.reconcile();transcriptShares?.reconcile();},audioExports||liveAudio||transcriptShares?250:1000);
   timer.unref();
   let closed = false;
   return { hostUrl: host ? endpoint('http',LOOPBACK,host.address().port) : null,
@@ -173,7 +183,7 @@ async function startCompanion({ hostPort = 0, controllerPort = 0, controllerTls 
     async close() {
       if (closed) return;
       closed = true;
-      clearInterval(timer); service.hostPresence(false);audioExports?.revoke();
+      clearInterval(timer); service.hostPresence(false);audioExports?.revoke();transcriptShares?.revoke();
       await Promise.all([liveAudio?.stopAll(),closeServer(host),closeServer(controller)]);
     } };
 }

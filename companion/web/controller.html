@@ -7,7 +7,7 @@
 <body data-role="controller">
 <main>
   <header><div><p class="eyebrow">COMPANION / CONTROLLER</p><h1>Control center</h1><p class="sub">Send requests to your approved host session.</p></div><span class="pill" id="connection">Disconnected</span></header>
-  <div class="notice" role="status">Shared notes and local audio recording require native host approval. Completed WAV files can be shared explicitly by the host. Live audio requires a separate local Enable action. Transcription and screen capture are not connected.</div>
+  <div class="notice" role="status">Shared notes and local audio recording require native host approval. Completed WAV files can be shared explicitly by the host. Live audio requires a separate local Enable action. Optional offline transcription uses a completed WAV and separate local approval. Screen capture is not connected.</div>
   <section id="controller-login" class="panel">
     <h2>Connect a device</h2>
     <form id="pair-form"><label for="device-name">Device name</label><input id="device-name" maxlength="80" required placeholder="My laptop"><label for="pair-code">One-time invitation</label><input id="pair-code" type="password" autocomplete="off" spellcheck="false" required placeholder="Invitation from host"><button type="submit">Request pairing</button></form>
@@ -43,6 +43,15 @@
           <audio id="audio-player" controls preload="none"></audio>
           <a id="audio-download" class="audio-download">Download WAV</a>
           <p class="sub">Your browser chooses the download location. You can attach the saved file in another app.</p>
+        </div>
+      </section>
+      <section class="panel" id="transcript-panel" hidden>
+        <h2>Shared transcript</h2><p class="sub" id="transcript-status">No transcript shared by the host.</p>
+        <button type="button" id="transcript-receive" hidden>Receive transcript</button>
+        <div id="transcript-received" hidden>
+          <label for="transcript-text">Recognized text</label><textarea id="transcript-text" rows="8" readonly></textarea>
+          <button type="button" id="transcript-copy">Copy transcript</button><a id="transcript-download" class="audio-download">Download TXT</a>
+          <p class="sub">Review the text for errors, then paste it into the application you choose.</p>
         </div>
       </section>
       <div class="columns">
