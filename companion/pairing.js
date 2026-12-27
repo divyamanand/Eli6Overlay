@@ -18,7 +18,8 @@ const cleanLabel = label => {
 };
 
 /**
- * Media scopes remain simulation-only. The optional SharedNotes model is
+ * Media scopes are requests only. Native audio status, when available,
+ * exposes only the active source state, not any captured data. SharedNotes is
  * owned by the visible native host, and cannot control other applications.
  */
 class PairingService {
@@ -29,15 +30,17 @@ class PairingService {
   #paired = null;
   #session = new SharingSession();
   #notes = null;
+  #audioStatus = null;
 
   constructor({ clock = () => performance.now(), invitationMs = 120_000,
     pendingMs = 90_000, maxSessionMs = 30 * 60_000, controllerIdleMs = 30_000,
-    hostPresenceMs = 12_000, notes = null } = {}) {
+    hostPresenceMs = 12_000, notes = null, audioStatus = null } = {}) {
     if (typeof clock !== 'function') throw new Error('Invalid clock');
     const limits = { invitationMs, pendingMs, maxSessionMs, controllerIdleMs, hostPresenceMs };
     if (Object.values(limits).some(v => !Number.isFinite(v) || v <= 0)) throw new Error('Invalid pairing limits');
     if(notes !== null && !(notes instanceof SharedNotes))throw new Error('Invalid shared notes model');
-    this.#notes=notes;
+    if(audioStatus!==null&&typeof audioStatus!=='function')throw new Error('Invalid audio status provider');
+    this.#notes=notes;this.#audioStatus=audioStatus;
     this.#clock = clock;
     this.#limits = limits;
   }
@@ -129,13 +132,15 @@ class PairingService {
     if (this.#pending && this.#pending.peer === peer && matches(token, this.#pending.digest)) {
       return { state: 'pending', deviceName: this.#pending.label,
         remainingMs: Math.max(0, this.#pending.until - this.#clock()),
-        hardwareEnabled: false, notesAvailable: this.#notes!==null, notes:null, pending: [], approved: [] };
+        hardwareEnabled: false, localAudioAvailable:false, audioRecordings:[], notesAvailable: this.#notes!==null, notes:null, pending: [], approved: [] };
     }
     const paired = this.#active(token, peer);
     const state = this.#session.snapshot();
     return { state: 'paired', deviceName: paired.label,
       remainingMs: Math.max(0, paired.until - this.#clock()),
-      hardwareEnabled: false, notesAvailable: this.#notes!==null, notes:this.#approvedNotes()?this.#notes.snapshot():null, pending: state.pending, approved: state.active };
+      hardwareEnabled: false, localAudioAvailable:this.#audioStatus!==null,
+      audioRecordings:this.#audioStatus?this.#audioStatus().filter(r=>state.active.some(a=>a.id===r.id&&a.source===r.source&&a.mode==='record')).map(({id,source,state})=>({id,source,state})):[],
+      notesAvailable: this.#notes!==null, notes:this.#approvedNotes()?this.#notes.snapshot():null, pending: state.pending, approved: state.active };
   }
 
   requestScope(token, source, mode, peer = null) {
@@ -165,7 +170,7 @@ class PairingService {
     this.#requireHostPresence();
     if (!this.#paired) throw new Error('No approved controller');
     // Only the native host can provide the real shared-notes adapter.
-    // Media approval continues to be a simulation, not hardware permission.
+    // Media approval alone never opens any hardware endpoint.
     const result=this.#session.approve(id, { indicatorVisible: true });
     if(result.source==='notes'){
       try{this.#notes.activate();}catch(error){this.#session.stop(id);throw error;}

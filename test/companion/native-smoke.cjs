@@ -28,6 +28,20 @@ async function until(check,timeout=10000){
     const {value:{data:{token}}}=await api('/api/controller/claim',{code,deviceName:'Native smoke controller'});
     await host.getByRole('button',{name:'Approve device'}).click();
     await until(async()=>{const r=await api('/api/controller/status',{},token);return r.value.data?.state==='paired';});
+    // Approval must not start audio. A save folder and a further local
+    // Start action are mandatory; no actual hardware is opened on CI.
+    const mic=await api('/api/controller/request',{source:'microphone',mode:'record'},token);
+    assert.equal(mic.status,200);
+    await host.locator('#pending').getByText('Microphone',{exact:true}).waitFor();
+    await host.locator('#pending').getByRole('button',{name:'Approve',exact:true}).click();
+    await host.locator('#approved').getByText('Microphone',{exact:true}).waitFor();
+    assert.equal(await host.locator('#approved').getByRole('button',{name:'Start recording'}).count(),0);
+    assert.equal(await host.locator('#record-indicator').isVisible(),false);
+    const audioStatus=(await api('/api/controller/status',{},token)).value.data;
+    assert.deepEqual(audioStatus.audioRecordings,[]);
+    assert.equal(audioStatus.localAudioAvailable,true);
+    await host.locator('#approved').getByRole('button',{name:'Stop',exact:true}).click();
+    await host.locator('#approved').getByText('No approved requests.').waitFor();
     const before=await api('/api/controller/notes',{text:'not approved'},token);
     assert.equal(before.status,400);
     await api('/api/controller/request',{source:'notes',mode:'edit'},token);
