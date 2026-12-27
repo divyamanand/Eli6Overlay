@@ -4,9 +4,10 @@ const $ = id => document.getElementById(id);
 const role = document.body.dataset.role;
 let token = null, busy = false, refreshing = false;
 let epoch = 0;
-const sourceNames = { 'system-audio':'System audio', microphone:'Microphone', screen:'Screen' };
-const modes = { 'system-audio':['listen','record','transcribe'], microphone:['listen','record','transcribe'], screen:['preview','record','screenshot'] };
-const displayMode = { listen:'Listen live', record:'Record', transcribe:'Transcribe', preview:'Live preview', screenshot:'Screenshot' };
+let notesDirty=false,notesRevision=null,notesRequestId=null,notesFormVersion=0;
+const sourceNames = { 'system-audio':'System audio', microphone:'Microphone', screen:'Screen', notes:'Shared notes' };
+const modes = { 'system-audio':['listen','record','transcribe'], microphone:['listen','record','transcribe'], screen:['preview','record','screenshot'], notes:['edit'] };
+const displayMode = { listen:'Listen live', record:'Record', transcribe:'Transcribe', preview:'Live preview', screenshot:'Screenshot', edit:'Request shared notes' };
 const seconds = ms => Math.max(0, Math.ceil(ms/1000)) + 's remaining';
 
 function feedback(message, isError = false) {
@@ -94,6 +95,21 @@ async function hostRefresh() {
   hostRender(state);
 }
 
+function renderNotes(state) {
+  const panel=$('notes-panel'),scope=state.approved.find(r=>r.source==='notes'&&r.mode==='edit');
+  const changed=notesRequestId!==scope?.id;
+  if(changed){notesDirty=false;notesRevision=null;notesRequestId=scope?.id??null;}
+  panel.hidden=!scope||!state.notes?.enabled;
+  if(panel.hidden){notesDirty=false;notesRevision=null;$('notes-text').value='';return;}
+  if(!notesDirty&&notesRevision!==state.notes.revision){
+    const n=state.notes;
+    $('notes-text').value=n.text;
+    for(const key of ['x','y','width','height','opacity']) $('notes-'+key).value=Math.round(n[key]*100);
+    $('notes-visible').checked=n.visible;
+    notesRevision=n.revision;
+  }
+}
+
 function controllerRender(state) {
   $('controller-login').hidden=true;
   $('controller-dashboard').hidden=false;
@@ -103,6 +119,9 @@ function controllerRender(state) {
   $('session-time').textContent=seconds(state.remainingMs);
   $('action-area').hidden=!paired;
   if (!paired) return;
+  const notesCard=$('source-list').querySelector('[data-source-card="notes"]');
+  if(notesCard)notesCard.hidden=!state.notesAvailable;
+  renderNotes(state);
   const existing = [...state.pending,...state.approved];
   for (const button of $('source-list').querySelectorAll('button')) {
     button.disabled=existing.some(item=>item.source===button.dataset.source && item.mode===button.dataset.mode);
@@ -116,7 +135,8 @@ function controllerRender(state) {
 }
 
 function controllerReset() {
-  epoch++; token=null;
+  epoch++; token=null;notesDirty=false;notesRevision=null;notesRequestId=null;
+  if($('notes-panel')){$('notes-panel').hidden=true;$('notes-text').value='';}
   $('controller-login').hidden=false; $('controller-dashboard').hidden=true; $('action-area').hidden=true;
   $('connection').textContent='Disconnected';
 }
@@ -158,7 +178,8 @@ if (role==='host') {
   });
 } else {
   for (const [source,actions] of Object.entries(modes)) {
-    const card=document.createElement('div'); card.className='source-card';
+    const card=document.createElement('div'); card.className='source-card';card.dataset.sourceCard=source;
+    if(source==='notes')card.hidden=true;
     const h=document.createElement('h3'); h.textContent=sourceNames[source]; card.append(h);
     for (const mode of actions) {
       const b=actionButton(displayMode[mode],async()=>{await api('request',{source,mode}); await controllerRefresh();});
@@ -166,6 +187,12 @@ if (role==='host') {
     }
     $('source-list').append(card);
   }
+  for(const field of $('notes-panel').querySelectorAll('textarea,input'))field.addEventListener('input',()=>{notesDirty=true;notesFormVersion++;});
+  $('notes-apply').addEventListener('click',()=>run(async()=>{
+    const version=notesFormVersion,patch={text:$('notes-text').value,visible:$('notes-visible').checked};
+    for(const key of ['x','y','width','height','opacity'])patch[key]=Number($('notes-'+key).value)/100;
+    await api('notes',patch);if(notesFormVersion===version){notesDirty=false;notesRevision=null;}await controllerRefresh();feedback('Shared notes updated.');
+  }));
   $('pair-form').addEventListener('submit',event=>{
     event.preventDefault();
     run(async()=>{

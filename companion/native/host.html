@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; base-uri 'none'; form-action 'none'">
+<title>Companion Host</title><link rel="stylesheet" href="native.css"><script src="host-renderer.js" defer></script>
+</head>
+<body><main>
+<header><h1>Local sharing controls</h1><span id="status" class="pill">Starting</span></header>
+<div class="notice">This window remains visible during sharing. Minimizing or closing it revokes the session. Audio and screen capture are disabled.</div>
+<button id="revoke" class="stop" type="button">Stop all &amp; disconnect</button>
+<section><h2>Connect your controller</h2><label for="controller-url">Controller address</label><input id="controller-url" readonly>
+<button id="invite" type="button">Create invitation</button>
+<div id="invite-box" hidden><label for="invite-code">One-time pairing invitation</label><input id="invite-code" readonly><p id="invite-time" class="sub"></p></div>
+<div id="pairing"></div>
+</section>
+<section><h2>Awaiting approval</h2><div id="pending"></div></section>
+<section><h2>Currently approved</h2><div id="approved"></div><p id="notes-status" class="sub"></p></section>
+<p id="feedback" role="status" aria-live="polite"></p>
+</main></body></html>

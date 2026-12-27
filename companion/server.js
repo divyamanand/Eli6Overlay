@@ -61,16 +61,19 @@ const CONTROLLER_ROUTES = Object.freeze({
   '/api/controller/status': (svc, b, token, peer) => svc.controllerStatus(token,peer),
   '/api/controller/request': (svc, b, token, peer) => svc.requestScope(token, b.source, b.mode,peer),
   '/api/controller/cancel': (svc, b, token, peer) => svc.cancelScope(token, b.id,peer),
+  '/api/controller/notes': (svc,b,token,peer) => svc.updateNotes(token,b,peer),
   '/api/controller/leave': (svc, b, token, peer) => svc.leave(token,peer),
 });
 
-async function startCompanion({ hostPort = 0, controllerPort = 0, controllerTls = null, service = new PairingService() } = {}) {
+async function startCompanion({ hostPort = 0, controllerPort = 0, controllerTls = null, hostHttp = true, service = new PairingService() } = {}) {
+  if(typeof hostHttp!=='boolean')throw new Error('Invalid host HTTP mode');
+  if(hostHttp&&service.hostStatus().notesAvailable)throw new Error('Shared notes require native host control, not a web host listener');
   if (!validPort(hostPort) || !validPort(controllerPort)) throw new Error('Invalid HTTP or HTTPS port');
   const transport = controllerTransport(controllerTls);
   const controllerRequests = new RequestLimiter({perPeer:180,total:600});
   const claimAttempts = new RequestLimiter({perPeer:6,total:30});
-  const hostKey = randomBytes(32).toString('base64url');
-  const hostDigest = digest(hostKey);
+  const hostKey = hostHttp ? randomBytes(32).toString('base64url') : null;
+  const hostDigest = hostKey ? digest(hostKey) : null;
   const assets = {};
   for (const [name, type] of [['host.html','text/html'],['controller.html','text/html'],
     ['app.js','application/javascript'],['app.css','text/css']]) {
@@ -123,23 +126,23 @@ async function startCompanion({ hostPort = 0, controllerPort = 0, controllerTls 
     return server;
   }
 
-  const host = makeServer('host'), controller = makeServer('controller');
+  const host = hostHttp ? makeServer('host') : null, controller = makeServer('controller');
   const listen = (server, port, address) => new Promise((resolve,reject) => {
     server.once('error',reject);
     server.listen(port,address,() => { server.removeListener('error',reject); resolve(); });
   });
   const closeServer = server => new Promise(resolve => {
-    if (!server.listening) return resolve();
+    if (!server?.listening) return resolve();
     server.close(resolve);
     server.closeAllConnections?.();
   });
 
-  try { await listen(host,hostPort,LOOPBACK); await listen(controller,controllerPort,transport.address); }
+  try { if(host)await listen(host,hostPort,LOOPBACK); await listen(controller,controllerPort,transport.address); }
   catch (err) { await Promise.all([closeServer(host),closeServer(controller)]); throw err; }
   const timer = setInterval(() => service.expire(), 1000);
   timer.unref();
   let closed = false;
-  return { hostUrl: endpoint('http',LOOPBACK,host.address().port),
+  return { hostUrl: host ? endpoint('http',LOOPBACK,host.address().port) : null,
     controllerUrl: endpoint(transport.scheme,transport.address,controller.address().port), hostKey,
     async close() {
       if (closed) return;

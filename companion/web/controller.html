@@ -7,7 +7,7 @@
 <body data-role="controller">
 <main>
   <header><div><p class="eyebrow">COMPANION / CONTROLLER</p><h1>Control center</h1><p class="sub">Send requests to your approved host session.</p></div><span class="pill" id="connection">Disconnected</span></header>
-  <div class="notice" role="status">Pairing and permissions test only. Media preview and capture are not connected.</div>
+  <div class="notice" role="status">Shared notes require a native host and explicit approval. Media preview and capture are not connected.</div>
   <section id="controller-login" class="panel">
     <h2>Connect a device</h2>
     <form id="pair-form"><label for="device-name">Device name</label><input id="device-name" maxlength="80" required placeholder="My laptop"><label for="pair-code">One-time invitation</label><input id="pair-code" type="password" autocomplete="off" spellcheck="false" required placeholder="Invitation from host"><button type="submit">Request pairing</button></form>
@@ -15,7 +15,21 @@
   <section id="controller-dashboard" hidden>
     <div class="panel section-title"><div><h2 id="device-status">Waiting for approval</h2><p class="sub" id="session-time"></p></div><button type="button" class="secondary" id="leave">Disconnect</button></div>
     <div id="action-area" hidden>
-      <section class="panel"><h2>Request a media action</h2><p class="sub">The host must approve each action independently. Transcription is optional.</p><div id="source-list" class="sources"></div></section>
+      <section class="panel"><h2>Request an action</h2><p class="sub">The host must approve each action independently. Transcription is optional.</p><div id="source-list" class="sources"></div></section>
+      <section class="panel" id="notes-panel" hidden>
+        <h2>Shared notes</h2>
+        <p class="sub">Edits affect only the approved, visible notes window on the host.</p>
+        <label for="notes-text">Text</label><textarea id="notes-text" rows="4" maxlength="1000" placeholder="Write a shared note"></textarea>
+        <div class="note-controls">
+          <div><label for="notes-x">Horizontal position</label><input type="range" id="notes-x" min="0" max="100" step="5"></div>
+          <div><label for="notes-y">Vertical position</label><input type="range" id="notes-y" min="0" max="100" step="5"></div>
+          <div><label for="notes-width">Width</label><input type="range" id="notes-width" min="25" max="100" step="5"></div>
+          <div><label for="notes-height">Height</label><input type="range" id="notes-height" min="25" max="100" step="5"></div>
+          <div><label for="notes-opacity">Opacity</label><input type="range" id="notes-opacity" min="70" max="100" step="5"></div>
+          <div class="notes-visibility"><label for="notes-visible">Show notes window</label><input type="checkbox" id="notes-visible"></div>
+        </div>
+        <button type="button" id="notes-apply">Apply changes</button>
+      </section>
       <div class="columns">
         <section class="panel"><h2>Pending requests</h2><div id="pending" class="requests"></div></section>
         <section class="panel"><h2>Approved requests</h2><div id="approved" class="requests"></div></section>
