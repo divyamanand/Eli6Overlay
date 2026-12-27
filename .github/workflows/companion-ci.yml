@@ -25,7 +25,19 @@ jobs:
         with:
           node-version: '24'
       - name: Policy, storage and separate-process HTTP tests
-        run: node --test test/companion/session.test.js test/companion/media-files.test.js test/companion/two-process.test.js test/companion/pairing.test.js test/companion/pairing-http.test.js
+        run: node --test test/companion/session.test.js test/companion/media-files.test.js test/companion/two-process.test.js test/companion/pairing.test.js test/companion/pairing-http.test.js test/companion/transport.test.js
+  https:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Verify OpenSSL is installed
+        run: openssl version
+      - name: TLS identity and separate-process HTTPS tests
+        run: node --test test/companion/pairing-https.test.js
   browser:
     runs-on: ubuntu-latest
     timeout-minutes: 10

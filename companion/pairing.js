@@ -3,6 +3,7 @@
 const { createHash, randomBytes, randomUUID, timingSafeEqual } = require('node:crypto');
 const { performance } = require('node:perf_hooks');
 const { SharingSession } = require('./session');
+const { privateAddress } = require('./transport');
 
 const secret = () => randomBytes(32).toString('base64url');
 const digest = value => createHash('sha256').update(value).digest();
@@ -77,15 +78,16 @@ class PairingService {
     return { code, expiresInMs: this.#limits.invitationMs };
   }
 
-  claimInvite(code, deviceName) {
+  claimInvite(code, deviceName, peer = null) {
     this.#requireHostPresence();
     if (!this.#invite || !matches(code, this.#invite.digest)) throw new Error('Invalid or expired invitation');
     if (this.#pending || this.#paired) throw new Error('An invitation has already been claimed');
     const label = cleanLabel(deviceName);
+    if (peer !== null && !privateAddress(peer)) throw new Error('Invalid peer address');
     const token = secret();
     const id = randomUUID();
     this.#invite = null;
-    this.#pending = { id, label, digest: digest(token), until: this.#clock() + this.#limits.pendingMs };
+    this.#pending = { id, label, peer, digest: digest(token), until: this.#clock() + this.#limits.pendingMs };
     return { token, state: 'pending', expiresInMs: this.#limits.pendingMs };
   }
 
@@ -111,41 +113,41 @@ class PairingService {
     return this.hostStatus();
   }
 
-  #active(token) {
+  #active(token, peer) {
     this.#requireHostPresence();
-    if (!this.#paired || !matches(token, this.#paired.digest)) throw new Error('Controller is not approved');
+    if (!this.#paired || this.#paired.peer !== peer || !matches(token, this.#paired.digest)) throw new Error('Controller is not approved');
     this.#paired.seen = this.#clock();
     return this.#paired;
   }
 
-  controllerStatus(token) {
+  controllerStatus(token, peer = null) {
     this.expire();
-    if (this.#pending && matches(token, this.#pending.digest)) {
+    if (this.#pending && this.#pending.peer === peer && matches(token, this.#pending.digest)) {
       return { state: 'pending', deviceName: this.#pending.label,
         remainingMs: Math.max(0, this.#pending.until - this.#clock()),
         hardwareEnabled: false, pending: [], approved: [] };
     }
-    const paired = this.#active(token);
+    const paired = this.#active(token, peer);
     const state = this.#session.snapshot();
     return { state: 'paired', deviceName: paired.label,
       remainingMs: Math.max(0, paired.until - this.#clock()),
       hardwareEnabled: false, pending: state.pending, approved: state.active };
   }
 
-  requestScope(token, source, mode) {
-    const paired = this.#active(token);
+  requestScope(token, source, mode, peer = null) {
+    const paired = this.#active(token, peer);
     return this.#session.request(paired.id, source, mode);
   }
 
-  cancelScope(token, id) {
-    const paired = this.#active(token);
+  cancelScope(token, id, peer = null) {
+    const paired = this.#active(token, peer);
     return this.#session.requestStop(paired.id, id);
   }
 
-  leave(token) {
+  leave(token, peer = null) {
     this.expire();
-    if ((this.#pending && matches(token, this.#pending.digest)) ||
-      (this.#paired && matches(token, this.#paired.digest))) {
+    if ((this.#pending && this.#pending.peer === peer && matches(token, this.#pending.digest)) ||
+      (this.#paired && this.#paired.peer === peer && matches(token, this.#paired.digest))) {
       this.#reset();
       return true;
     }
@@ -167,8 +169,8 @@ class PairingService {
     const now = this.#clock(), state = this.#session.snapshot();
     return { hostPresent: this.#hostSeen !== null, inviteOutstanding: this.#invite !== null,
       inviteRemainingMs: this.#invite ? Math.max(0, this.#invite.until - now) : 0,
-      pairing: this.#pending ? { id: this.#pending.id, deviceName: this.#pending.label } : null,
-      controller: this.#paired ? { id: this.#paired.id, deviceName: this.#paired.label,
+      pairing: this.#pending ? { id: this.#pending.id, deviceName: this.#pending.label, peerAddress: this.#pending.peer } : null,
+      controller: this.#paired ? { id: this.#paired.id, deviceName: this.#paired.label, peerAddress: this.#paired.peer,
         remainingMs: Math.max(0, this.#paired.until - now) } : null,
       pending: state.pending, approved: state.active, hardwareEnabled: false };
   }
