@@ -1,12 +1,14 @@
 'use strict';
 
 const http = require('node:http');
+const https = require('node:https');
 const fs = require('node:fs/promises');
 const path = require('node:path');
 const { createHash, randomBytes, timingSafeEqual } = require('node:crypto');
 const { PairingService } = require('./pairing');
 
-const LOOPBACK = '127.0.0.1';
+const { LOOPBACK, privateAddress, validPort, controllerTransport, endpoint } = require('./transport');
+const { RequestLimiter } = require('./rate-limit');
 const WEB = path.join(__dirname, 'web');
 const BODY_LIMIT = 4096;
 const CSP = "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'";
@@ -29,6 +31,8 @@ function send(res, code, data, type = 'application/json; charset=utf-8') {
 }
 
 async function readBody(req) {
+  const declared = req.headers['content-length'];
+  if (declared !== undefined && Number(declared) > BODY_LIMIT) throw new Error('Request body too large');
   if (!/^application\/json(?:\s*;.*)?$/i.test(req.headers['content-type'] || '')) throw new Error('Expected a JSON body');
   const chunks = [];
   let size = 0;
@@ -54,13 +58,17 @@ const HOST_ROUTES = Object.freeze({
   '/api/host/stop-scope': (svc, b) => svc.stopScope(b.id),
 });
 const CONTROLLER_ROUTES = Object.freeze({
-  '/api/controller/status': (svc, b, token) => svc.controllerStatus(token),
-  '/api/controller/request': (svc, b, token) => svc.requestScope(token, b.source, b.mode),
-  '/api/controller/cancel': (svc, b, token) => svc.cancelScope(token, b.id),
-  '/api/controller/leave': (svc, b, token) => svc.leave(token),
+  '/api/controller/status': (svc, b, token, peer) => svc.controllerStatus(token,peer),
+  '/api/controller/request': (svc, b, token, peer) => svc.requestScope(token, b.source, b.mode,peer),
+  '/api/controller/cancel': (svc, b, token, peer) => svc.cancelScope(token, b.id,peer),
+  '/api/controller/leave': (svc, b, token, peer) => svc.leave(token,peer),
 });
 
-async function startCompanion({ hostPort = 0, controllerPort = 0, service = new PairingService() } = {}) {
+async function startCompanion({ hostPort = 0, controllerPort = 0, controllerTls = null, service = new PairingService() } = {}) {
+  if (!validPort(hostPort) || !validPort(controllerPort)) throw new Error('Invalid HTTP or HTTPS port');
+  const transport = controllerTransport(controllerTls);
+  const controllerRequests = new RequestLimiter({perPeer:180,total:600});
+  const claimAttempts = new RequestLimiter({perPeer:6,total:30});
   const hostKey = randomBytes(32).toString('base64url');
   const hostDigest = digest(hostKey);
   const assets = {};
@@ -70,21 +78,29 @@ async function startCompanion({ hostPort = 0, controllerPort = 0, service = new 
   }
 
   function makeServer(role) {
-    const server = http.createServer({ requestTimeout: 10_000, headersTimeout: 5_000, maxHeaderSize: 8192 }, async (req, res) => {
-      const authority = LOOPBACK + ':' + server.address().port;
-      // Reject DNS rebinding and unexpected origins. No wildcard binding, no CORS.
+    const {address,scheme,tlsOptions} = role === 'controller' ? transport :
+      {address:LOOPBACK,scheme:'http',tlsOptions:null};
+    const options = {requestTimeout:10_000,headersTimeout:5_000,maxHeaderSize:8192,keepAliveTimeout:5000};
+    const handler = async (req, res) => {
+      const origin = endpoint(scheme,address,server.address().port);
+      const authority = new URL(origin).host;
+      const peer = req.socket.remoteAddress;
+      // Never trust forwarded headers. Both address and browser origin must be exact.
+      if (!privateAddress(peer) || (role === 'host' && peer !== LOOPBACK)) return send(res,403,{error:'Peer not allowed'});
       if (req.headers.host !== authority) return send(res, 400, { error: 'Invalid host' });
+      if (role === 'controller' && !controllerRequests.allow(peer)) return send(res,429,{error:'Too many requests; wait before retrying'});
       const url = req.url;
       if (req.method === 'GET' && ['/', '/app.js', '/app.css'].includes(url)) {
         const asset = assets[url === '/' ? role + '.html' : url.slice(1)];
         return send(res, 200, asset.body, asset.type);
       }
       if (req.method !== 'POST') return send(res, 405, { error: 'Method not allowed' });
-      if (req.headers.origin !== 'http://' + authority) return send(res, 403, { error: 'Invalid origin' });
+      if (req.headers.origin !== origin) return send(res, 403, { error: 'Invalid origin' });
 
       const routes = role === 'host' ? HOST_ROUTES : CONTROLLER_ROUTES;
       const claim = role === 'controller' && url === '/api/controller/claim';
       if (!claim && !Object.hasOwn(routes, url)) return send(res, 404, { error: 'Unknown route' });
+      if (claim && !claimAttempts.allow(peer)) return send(res,429,{error:'Too many invitation attempts; wait before retrying'});
 
       const token = authToken(req);
       if (role === 'host' && (!token || !timingSafeEqual(digest(token),hostDigest))) {
@@ -94,22 +110,23 @@ async function startCompanion({ hostPort = 0, controllerPort = 0, service = new 
 
       try {
         const body = await readBody(req);
-        const data = claim ? service.claimInvite(body.code,body.deviceName) : routes[url](service,body,token);
+        const data = claim ? service.claimInvite(body.code,body.deviceName,peer) : routes[url](service,body,token,peer);
         send(res, 200, { ok:true, data });
       } catch (error) {
         // Do not echo request bodies, access tokens, or stack traces.
         const message = error instanceof SyntaxError ? 'Invalid JSON' : error.message;
         if (!res.destroyed) send(res, 400, { error: message });
       }
-    });
+    };
+    const server = tlsOptions ? https.createServer({...options,...tlsOptions},handler) : http.createServer(options,handler);
     server.maxConnections = 32;
     return server;
   }
 
   const host = makeServer('host'), controller = makeServer('controller');
-  const listen = (server, port) => new Promise((resolve,reject) => {
+  const listen = (server, port, address) => new Promise((resolve,reject) => {
     server.once('error',reject);
-    server.listen(port,LOOPBACK,() => { server.removeListener('error',reject); resolve(); });
+    server.listen(port,address,() => { server.removeListener('error',reject); resolve(); });
   });
   const closeServer = server => new Promise(resolve => {
     if (!server.listening) return resolve();
@@ -117,13 +134,13 @@ async function startCompanion({ hostPort = 0, controllerPort = 0, service = new 
     server.closeAllConnections?.();
   });
 
-  try { await listen(host,hostPort); await listen(controller,controllerPort); }
+  try { await listen(host,hostPort,LOOPBACK); await listen(controller,controllerPort,transport.address); }
   catch (err) { await Promise.all([closeServer(host),closeServer(controller)]); throw err; }
   const timer = setInterval(() => service.expire(), 1000);
   timer.unref();
   let closed = false;
-  return { hostUrl: 'http://' + LOOPBACK + ':' + host.address().port,
-    controllerUrl: 'http://' + LOOPBACK + ':' + controller.address().port, hostKey,
+  return { hostUrl: endpoint('http',LOOPBACK,host.address().port),
+    controllerUrl: endpoint(transport.scheme,transport.address,controller.address().port), hostKey,
     async close() {
       if (closed) return;
       closed = true;

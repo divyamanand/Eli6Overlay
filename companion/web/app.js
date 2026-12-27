@@ -48,7 +48,7 @@ function renderRows(container, rows, actions, empty) {
     const name=document.createElement('strong');
     name.textContent=row.deviceName || sourceNames[row.source] || row.source;
     const detail=document.createElement('p');
-    detail.textContent=row.mode ? displayMode[row.mode] : 'Requests permission to pair';
+    detail.textContent=row.mode ? displayMode[row.mode] : 'Requests permission to pair' + (row.peerAddress ? ' · '+row.peerAddress : '');
     description.append(name,detail);
     const buttons=document.createElement('div'); buttons.className='actions';
     for (const create of actions) buttons.append(create(row));
@@ -67,7 +67,7 @@ async function run(handler) {
 function hostRender(state) {
   $('connection').textContent = state.controller ? 'Controller paired' : 'Host ready';
   $('pair-status').textContent = state.controller ?
-    state.controller.deviceName+' · '+seconds(state.controller.remainingMs) :
+    state.controller.deviceName+(state.controller.peerAddress?' · '+state.controller.peerAddress:'')+' · '+seconds(state.controller.remainingMs) :
     state.pairing ? 'Review the pairing request.' : 'No controller paired.';
   $('new-invite').disabled = !!(state.pairing || state.controller) || !state.hostPresent;
   $('revoke').disabled = !(state.inviteOutstanding || state.pairing || state.controller);
