@@ -111,3 +111,16 @@ test('native-only server has no web admin listener; real HTTP notes flow require
   assert.equal((await post('/api/controller/notes',{text:'stale'},token)).status,400);
   assert.equal(notes.snapshot().text,'');
 });
+
+test('native argument parsing excludes Electron/Playwright switches before the app entry',async()=>{
+  const {nativeArgs}=require('../../companion/native/args');
+  const {configFromArgs}=require('../../companion/serve');
+  const path=require('node:path'),app=path.resolve(__dirname,'../../companion/native');
+  const launch=['electron','--inspect=0','--remote-debugging-port=0',app,'--controller-port','8443'];
+  assert.deepEqual(nativeArgs(launch,app),['--controller-port','8443']);
+  assert.equal((await configFromArgs(nativeArgs(launch,app))).controllerPort,8443);
+  assert.deepEqual(nativeArgs(['electron',path.join(app,'main.js')],app),[]);
+  assert.deepEqual(nativeArgs(['companion.exe','--controller-port','8443'],app,true),['--controller-port','8443']);
+  assert.throws(()=>nativeArgs(['electron','--inspect=0'],app),/application entry/);
+  await assert.rejects(configFromArgs(nativeArgs(['electron',app,'--unknown'],app)),/Unknown option/);
+});

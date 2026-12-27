@@ -7,6 +7,7 @@ const { configFromArgs }=require('../serve');
 const { startCompanion }=require('../server');
 const { PairingService }=require('../pairing');
 const { SharedNotes,notesBounds }=require('../notes');
+const { nativeArgs }=require('./args');
 
 app.setName('Companion Host');
 
@@ -124,7 +125,7 @@ function trustedSender(event){
 }
 
 async function start(){
-  const config=await configFromArgs(process.argv.slice(2));
+  const config=await configFromArgs(nativeArgs(process.argv,app.getAppPath(),app.isPackaged));
   if(config.help)throw new Error('Use companion/serve.js --help for the transport options.');
   session.defaultSession.setPermissionRequestHandler((_contents,_permission,callback)=>callback(false));
   session.defaultSession.setPermissionCheckHandler(()=>false);
