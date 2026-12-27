@@ -63,11 +63,14 @@ function render(result){
   $('feedback').textContent=result.notice||'';
 }
 async function perform(action,body={}){
-  if(busy)return;busy=true;generation++;
+  // Stop controls remain actionable even during asynchronous folder allocation
+  // or startup. Ignore responses superseded by a newer local decision.
+  if(busy&&action!=='revoke'&&action!=='stop-scope')return;
+  busy=true;const current=++generation;
   if(action==='start-recording'){$('record-indicator').hidden=false;$('record-indicator').textContent='Starting audio recording…';}
-  try{const r=await window.companionHost.action(action,body);if(!r.ok)throw new Error(r.error);render(r);}
-  catch(e){$('feedback').textContent=e.message;}
-  finally{busy=false;}
+  try{const r=await window.companionHost.action(action,body);if(!r.ok)throw new Error(r.error);if(current===generation)render(r);}
+  catch(e){if(current===generation)$('feedback').textContent=e.message;}
+  finally{if(current===generation)busy=false;}
 }
 $('invite').addEventListener('click',()=>perform('invite'));
 $('revoke').addEventListener('click',()=>perform('revoke'));
