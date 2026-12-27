@@ -165,3 +165,25 @@ test('live PCM over strict private HTTPS requires local enable and closes after 
   live.destroy();
   await until(async()=>!(await f.local('status')).live.length);
 });
+
+test('explicit local transcript share over strict private HTTPS',{timeout:30000},async t=>{
+  if(spawnSync('openssl',['version'],{stdio:'ignore'}).status!==0)return t.skip('OpenSSL CLI required');
+  const tls=await certificates(t),ca=await fs.readFile(tls.ca);
+  const f=await exportFixture(t,{fixtureName:'transcript-host-fixture.js',env:{TEST_TLS_CERT:tls.cert,TEST_TLS_KEY:tls.key}});
+  const {code}=await f.local('invite');
+  const claim=await request(f.url,'/api/controller/claim',{body:{code,deviceName:'TLS transcript controller'},ca});
+  assert.equal(claim.status,200);
+  const token=claim.json.data.token,pair=await f.local('approve-pair');
+  const asked=await request(f.url,'/api/controller/request',{body:{source:'microphone',mode:'transcribe'},token,ca});
+  assert.equal(asked.status,200);
+  const scopeId=asked.json.data.id;
+  await f.local('approve-scope',{scopeId});
+  await f.local('start',{scopeId,controllerId:pair.id});
+  const result=await until(async()=>(await f.local('status')).result);
+  const offer=await f.local('offer',{resultId:result.id,controllerId:pair.id});
+  await assert.rejects(request(f.url,'/api/controller/transcript-receive',{body:{id:offer.id},token}),/certificate|unable to verify/i);
+  const received=await request(f.url,'/api/controller/transcript-receive',{body:{id:offer.id},token,ca});
+  assert.equal(received.status,200);assert.equal(received.headers['cache-control'],'no-store');
+  assert.equal(received.json.data.text,result.text);
+  assert.equal((await request(f.url,'/api/controller/transcript-receive',{body:{id:offer.id},token,ca})).status,400);
+});

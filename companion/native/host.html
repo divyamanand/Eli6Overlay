@@ -9,6 +9,7 @@
 <div class="sticky-controls"><header><h1>Local sharing controls</h1><span id="status" class="pill">Starting</span></header>
 <p class="record-indicator" id="record-indicator" role="status" aria-live="polite" hidden></p>
 <div id="share-controls" hidden><p id="share-indicator" class="record-indicator" role="status" aria-live="polite"></p><button id="revoke-audio" type="button" class="secondary">Revoke audio share</button></div>
+<div id="transcript-share-controls" hidden><p id="transcript-share-indicator" class="record-indicator" role="status"></p><button id="revoke-transcript" type="button" class="secondary">Revoke transcript share</button></div>
 <button id="revoke" class="stop" type="button">Stop all &amp; disconnect</button></div>
 <div class="notice">Keep this window visible during sharing. Audio recording requires local approval and a separate Start action. Minimizing or closing revokes sharing. Live listening also requires approval, local Enable, and a listener action. Screen capture is not connected.</div>
 <section><h2>Connect your controller</h2><label for="controller-url">Controller address</label><input id="controller-url" readonly>
@@ -18,7 +19,14 @@
 </section>
 <section><h2>Awaiting approval</h2><div id="pending"></div></section>
 <section><h2>Audio storage</h2><p id="audio-availability" class="sub"></p><label for="recording-folder">Local save folder</label><input id="recording-folder" readonly placeholder="No folder selected"><button id="choose-folder" type="button" class="secondary">Choose folder</button></section>
+<section id="transcription-config" hidden><h2>Optional offline transcription</h2><p class="sub">Select trusted local executables and a Whisper model once per app session. Only completed, individually approved WAVs can be transcribed.</p>
+<label for="tool-ffmpeg">FFmpeg executable</label><input id="tool-ffmpeg" readonly placeholder="Not selected"><button type="button" class="secondary" data-tool="ffmpeg">Choose FFmpeg</button>
+<label for="tool-whisper">whisper-cli executable</label><input id="tool-whisper" readonly placeholder="Not selected"><button type="button" class="secondary" data-tool="whisper">Choose whisper-cli</button>
+<label for="tool-model">Local model (.bin)</label><input id="tool-model" readonly placeholder="Not selected"><button type="button" class="secondary" data-tool="model">Choose model</button>
+<label for="transcription-language">Speech language</label><select id="transcription-language"><option value="auto">Auto-detect</option><option value="en">English</option><option value="hi">Hindi</option><option value="pa">Punjabi</option><option value="te">Telugu</option></select>
+<p id="transcription-status" class="sub"></p></section>
 <section><h2>Currently approved</h2><div id="approved"></div><p id="notes-status" class="sub"></p></section>
 <section><h2>Recordings this app session</h2><p class="sub">Only a completed file you explicitly share can be received by the current paired device. A received copy cannot be recalled.</p><div id="recording-files"></div></section>
+<section id="transcript-result" hidden><h2>Review transcript</h2><p id="transcript-result-label" class="sub"></p><label for="transcript-text">Recognized text</label><textarea id="transcript-text" rows="8" readonly></textarea><div id="transcript-actions" class="transcript-actions"></div><p class="sub">Review for errors before sharing or saving. A received copy cannot be recalled.</p></section>
 <p id="feedback" role="status" aria-live="polite"></p>
 </main></body></html>

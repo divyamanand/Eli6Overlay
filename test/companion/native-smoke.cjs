@@ -62,6 +62,20 @@ async function until(check,timeout=10000){
     await host.locator('#approved').getByRole('button',{name:'Stop',exact:true}).click();
     await host.locator('#approved').getByText('No approved requests.').waitFor();
     assert.equal((await api('/api/controller/audio-live',{id:listenId},token)).status,400);
+    // The native UI exposes local tool setup, but cannot start recognition of
+    // a non-existent recording or receive any text without explicit sharing.
+    assert.equal((await api('/api/controller/status',{},token)).value.data.transcriptAvailable,true);
+    await host.getByRole('button',{name:'Choose FFmpeg'}).waitFor();
+    await api('/api/controller/request',{source:'microphone',mode:'transcribe'},token);
+    await host.locator('#pending').getByText('Microphone',{exact:true}).waitFor();
+    await host.locator('#pending').getByRole('button',{name:'Approve',exact:true}).click();
+    await host.locator('#approved').getByText('Select local Whisper tools').waitFor();
+    assert.equal(await host.getByRole('button',{name:'Transcribe this WAV'}).count(),0);
+    assert.equal((await api('/api/controller/status',{},token)).value.data.transcriptShare,null);
+    assert.equal((await api('/api/controller/transcript-receive',{id:'none'},token)).status,400);
+    assert.equal(await host.locator('#transcript-result').isVisible(),false);
+    await host.locator('#approved').getByRole('button',{name:'Stop',exact:true}).click();
+    await host.locator('#approved').getByText('No approved requests.').waitFor();
     const before=await api('/api/controller/notes',{text:'not approved'},token);
     assert.equal(before.status,400);
     await api('/api/controller/request',{source:'notes',mode:'edit'},token);

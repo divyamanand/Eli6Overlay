@@ -11,3 +11,5 @@ form>button{margin-top:16px}.invitation{padding:14px;background:#f6f8f6;border:1
 textarea{width:100%;resize:vertical;background:#f9fbf9;border:1px solid #cbd8d1;border-radius:8px;color:var(--ink);padding:12px;font:inherit}.note-controls{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px 20px;margin-bottom:16px}.note-controls input[type=range]{padding:0;accent-color:var(--accent)}.notes-visibility{display:flex;align-items:center;gap:10px}.notes-visibility input{width:auto}.notes-visibility label{margin:0}.notes-visibility input[type=checkbox]{accent-color:var(--accent)}@media(max-width:700px){.note-controls{grid-template-columns:1fr}}
 
 #audio-panel audio{display:block;width:100%;margin:12px 0}#audio-receive{margin-top:10px}.audio-download{display:inline-block;margin:8px 0;color:inherit;text-decoration:underline;font-weight:650}
+
+#transcript-receive{margin-top:10px}#transcript-copy{margin-right:10px}
