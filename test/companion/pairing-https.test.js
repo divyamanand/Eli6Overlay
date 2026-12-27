@@ -12,6 +12,7 @@ const { once }=require('node:events');
 const { controllerTransport }=require('../../companion/transport');
 const { configFromArgs }=require('../../companion/serve');
 const {exportFixture}=require('./audio-export-test-utils');
+const {liveFixture,until}=require('./live-test-utils');
 
 function openssl(args) { execFileSync('openssl',args,{stdio:'ignore',timeout:10000}); }
 
@@ -135,4 +136,32 @@ test('explicit one-time WAV transfer through separate-process strict HTTPS', {ti
   assert.equal(result.status,200);assert.equal(result.headers['content-type'],'audio/wav');
   assert.deepEqual(result.bytes,f.data);
   assert.equal((await request(f.url,'/api/controller/audio-download',{body:{id:share.id},token,ca})).status,400);
+});
+
+
+test('live PCM over strict private HTTPS requires local enable and closes after subscriber disconnect', {timeout:30000},async t=>{
+  if(spawnSync('openssl',['version'],{stdio:'ignore'}).status!==0)return t.skip('OpenSSL CLI required');
+  const tls=await certificates(t),ca=await fs.readFile(tls.ca);
+  const f=await liveFixture(t,{env:{TEST_TLS_CERT:tls.cert,TEST_TLS_KEY:tls.key}});
+  const {code}=await f.local('invite');
+  const claimed=await request(f.url,'/api/controller/claim',{body:{code,deviceName:'TLS live controller'},ca});
+  assert.equal(claimed.status,200);
+  const token=claimed.json.data.token,controller=await f.local('approve-pair');
+  const scope=(await request(f.url,'/api/controller/request',{body:{source:'microphone',mode:'listen'},token,ca})).json.data;
+  await f.local('approve-scope',{scopeId:scope.id});
+  assert.equal((await request(f.url,'/api/controller/audio-live',{body:{id:scope.id},token,ca})).status,400);
+  await f.local('arm',{scopeId:scope.id,source:scope.source,controllerId:controller.id});
+  await assert.rejects(request(f.url,'/api/controller/audio-live',{body:{id:scope.id},token}),/certificate|unable to verify/i);
+  const payload=JSON.stringify({id:scope.id});
+  const live=https.request(f.url+'/api/controller/audio-live',{method:'POST',ca,headers:{
+    'Content-Type':'application/json','Content-Length':Buffer.byteLength(payload),Origin:f.url,Authorization:'Bearer '+token
+  }});
+  t.after(()=>live.destroy());live.end(payload);
+  const [response]=await once(live,'response');
+  assert.equal(response.statusCode,200);assert.equal(response.headers['x-audio-encoding'],'pcm-s16le');
+  response.on('error',()=>{});
+  const [chunk]=await once(response,'data');
+  assert.ok(chunk.length>0&&chunk.every(value=>value===0));
+  live.destroy();
+  await until(async()=>!(await f.local('status')).live.length);
 });

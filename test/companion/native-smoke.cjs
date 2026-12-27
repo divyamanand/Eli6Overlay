@@ -46,6 +46,22 @@ async function until(check,timeout=10000){
     assert.equal((await api('/api/controller/audio-download',{id:'not-approved'},token)).status,400);
     await host.locator('#approved').getByRole('button',{name:'Stop',exact:true}).click();
     await host.locator('#approved').getByText('No approved requests.').waitFor();
+    // Enabling live listening is a separate local action. The worker must
+    // remain unopened while ready; CI never subscribes to a physical device.
+    const listen=await api('/api/controller/request',{source:'microphone',mode:'listen'},token);
+    await host.locator('#pending').getByText('Microphone',{exact:true}).waitFor();
+    await host.locator('#pending').getByRole('button',{name:'Approve',exact:true}).click();
+    await host.getByRole('button',{name:'Enable live listening'}).waitFor();
+    const listenId=listen.value.data.id;
+    assert.equal((await api('/api/controller/audio-live',{id:listenId},token)).status,400);
+    await host.getByRole('button',{name:'Enable live listening'}).click();
+    await until(async()=> (await host.locator('#record-indicator').textContent()).includes('Microphone LIVE · READY'));
+    const liveState=(await api('/api/controller/status',{},token)).value.data;
+    assert.equal(liveState.liveAudioAvailable,true);
+    assert.deepEqual(liveState.liveAudio,[{id:listenId,source:'microphone',state:'ready'}]);
+    await host.locator('#approved').getByRole('button',{name:'Stop',exact:true}).click();
+    await host.locator('#approved').getByText('No approved requests.').waitFor();
+    assert.equal((await api('/api/controller/audio-live',{id:listenId},token)).status,400);
     const before=await api('/api/controller/notes',{text:'not approved'},token);
     assert.equal(before.status,400);
     await api('/api/controller/request',{source:'notes',mode:'edit'},token);
