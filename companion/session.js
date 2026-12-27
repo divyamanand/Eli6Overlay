@@ -2,12 +2,13 @@
 
 const { randomUUID } = require('node:crypto');
 
-const SOURCES = Object.freeze(['system-audio', 'microphone', 'screen']);
-const MODES = Object.freeze(['listen', 'record', 'transcribe', 'preview', 'screenshot']);
+const SOURCES = Object.freeze(['system-audio', 'microphone', 'screen', 'notes']);
+const MODES = Object.freeze(['listen', 'record', 'transcribe', 'preview', 'screenshot', 'edit']);
 const VALID_MODES = Object.freeze({
   'system-audio': ['listen', 'record', 'transcribe'],
   microphone: ['listen', 'record', 'transcribe'],
   screen: ['preview', 'record', 'screenshot'],
+  notes: ['edit'],
 });
 
 function validPair(source, mode) {

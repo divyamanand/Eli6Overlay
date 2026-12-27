@@ -4,6 +4,7 @@ const { createHash, randomBytes, randomUUID, timingSafeEqual } = require('node:c
 const { performance } = require('node:perf_hooks');
 const { SharingSession } = require('./session');
 const { privateAddress } = require('./transport');
+const { SharedNotes } = require('./notes');
 
 const secret = () => randomBytes(32).toString('base64url');
 const digest = value => createHash('sha256').update(value).digest();
@@ -17,9 +18,8 @@ const cleanLabel = label => {
 };
 
 /**
- * Session state for the local demonstrator. It grants simulated scopes only.
- * Never connect its approvals to hardware until a separate trusted, visible
- * native host UI and a revocation-aware capture service enforce consent.
+ * Media scopes remain simulation-only. The optional SharedNotes model is
+ * owned by the visible native host, and cannot control other applications.
  */
 class PairingService {
   #clock; #limits;
@@ -28,13 +28,16 @@ class PairingService {
   #pending = null;
   #paired = null;
   #session = new SharingSession();
+  #notes = null;
 
   constructor({ clock = () => performance.now(), invitationMs = 120_000,
     pendingMs = 90_000, maxSessionMs = 30 * 60_000, controllerIdleMs = 30_000,
-    hostPresenceMs = 12_000 } = {}) {
+    hostPresenceMs = 12_000, notes = null } = {}) {
     if (typeof clock !== 'function') throw new Error('Invalid clock');
     const limits = { invitationMs, pendingMs, maxSessionMs, controllerIdleMs, hostPresenceMs };
     if (Object.values(limits).some(v => !Number.isFinite(v) || v <= 0)) throw new Error('Invalid pairing limits');
+    if(notes !== null && !(notes instanceof SharedNotes))throw new Error('Invalid shared notes model');
+    this.#notes=notes;
     this.#clock = clock;
     this.#limits = limits;
   }
@@ -42,6 +45,7 @@ class PairingService {
   #reset() {
     this.#invite = null; this.#pending = null; this.#paired = null;
     this.#session.stopAll();
+    this.#notes?.reset();
   }
 
   expire() {
@@ -125,23 +129,26 @@ class PairingService {
     if (this.#pending && this.#pending.peer === peer && matches(token, this.#pending.digest)) {
       return { state: 'pending', deviceName: this.#pending.label,
         remainingMs: Math.max(0, this.#pending.until - this.#clock()),
-        hardwareEnabled: false, pending: [], approved: [] };
+        hardwareEnabled: false, notesAvailable: this.#notes!==null, notes:null, pending: [], approved: [] };
     }
     const paired = this.#active(token, peer);
     const state = this.#session.snapshot();
     return { state: 'paired', deviceName: paired.label,
       remainingMs: Math.max(0, paired.until - this.#clock()),
-      hardwareEnabled: false, pending: state.pending, approved: state.active };
+      hardwareEnabled: false, notesAvailable: this.#notes!==null, notes:this.#approvedNotes()?this.#notes.snapshot():null, pending: state.pending, approved: state.active };
   }
 
   requestScope(token, source, mode, peer = null) {
     const paired = this.#active(token, peer);
+    if(source==='notes'&&!this.#notes)throw new Error('Shared notes require the native host');
     return this.#session.request(paired.id, source, mode);
   }
 
   cancelScope(token, id, peer = null) {
     const paired = this.#active(token, peer);
-    return this.#session.requestStop(paired.id, id);
+    const stopped=this.#session.requestStop(paired.id, id);
+    this.#clearUnapprovedNotes();
+    return stopped;
   }
 
   leave(token, peer = null) {
@@ -157,12 +164,42 @@ class PairingService {
   approveScope(id) {
     this.#requireHostPresence();
     if (!this.#paired) throw new Error('No approved controller');
-    // A simulation approval, not evidence of an OS capture indicator.
-    return this.#session.approve(id, { indicatorVisible: true });
+    // Only the native host can provide the real shared-notes adapter.
+    // Media approval continues to be a simulation, not hardware permission.
+    const result=this.#session.approve(id, { indicatorVisible: true });
+    if(result.source==='notes'){
+      try{this.#notes.activate();}catch(error){this.#session.stop(id);throw error;}
+    }
+    return result;
   }
 
   denyScope(id) { this.expire(); return this.#session.deny(id); }
-  stopScope(id) { this.expire(); return this.#session.stop(id); }
+  stopScope(id) {
+    this.expire();
+    const stopped=this.#session.stop(id);
+    this.#clearUnapprovedNotes();
+    return stopped;
+  }
+
+  #approvedNotes(){
+    return this.#notes!==null&&this.#session.snapshot().active.some(s=>s.source==='notes'&&s.mode==='edit');
+  }
+
+  #clearUnapprovedNotes(){if(!this.#approvedNotes())this.#notes?.reset();}
+
+  revokeNotes(){
+    this.expire();
+    const state=this.#session.snapshot();
+    for(const r of state.active.filter(r=>r.source==='notes'))this.#session.stop(r.id);
+    for(const r of state.pending.filter(r=>r.source==='notes'))this.#session.deny(r.id);
+    this.#notes?.reset();
+  }
+
+  updateNotes(token,patch,peer=null){
+    this.#active(token,peer);
+    if(!this.#approvedNotes())throw new Error('Shared notes are not approved');
+    return this.#notes.update(patch);
+  }
 
   hostStatus() {
     this.expire();
@@ -172,7 +209,7 @@ class PairingService {
       pairing: this.#pending ? { id: this.#pending.id, deviceName: this.#pending.label, peerAddress: this.#pending.peer } : null,
       controller: this.#paired ? { id: this.#paired.id, deviceName: this.#paired.label, peerAddress: this.#paired.peer,
         remainingMs: Math.max(0, this.#paired.until - now) } : null,
-      pending: state.pending, approved: state.active, hardwareEnabled: false };
+      pending: state.pending, approved: state.active, hardwareEnabled: false, notesAvailable:this.#notes!==null, notes:this.#notes?.snapshot()??null };
   }
 }
 

@@ -25,7 +25,7 @@ jobs:
         with:
           node-version: '24'
       - name: Policy, storage and separate-process HTTP tests
-        run: node --test test/companion/session.test.js test/companion/media-files.test.js test/companion/two-process.test.js test/companion/pairing.test.js test/companion/pairing-http.test.js test/companion/transport.test.js
+        run: node --test test/companion/session.test.js test/companion/media-files.test.js test/companion/two-process.test.js test/companion/pairing.test.js test/companion/pairing-http.test.js test/companion/transport.test.js test/companion/notes.test.js
   https:
     runs-on: ubuntu-latest
     timeout-minutes: 8
@@ -51,4 +51,24 @@ jobs:
           npm install --prefix "${RUNNER_TEMP}/companion-browser" --no-save --no-package-lock playwright@1.62.1
           "${RUNNER_TEMP}/companion-browser/node_modules/.bin/playwright" install --with-deps chromium
       - name: Host and controller browser smoke test
-        run: NODE_PATH="${RUNNER_TEMP}/companion-browser/node_modules" node test/companion/browser-smoke.cjs
+        run: |
+          export NODE_PATH="${RUNNER_TEMP}/companion-browser/node_modules"
+          node test/companion/browser-smoke.cjs
+          node test/companion/notes-browser-smoke.cjs
+
+  native-windows:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Install isolated native smoke dependencies
+        shell: pwsh
+        run: npm install --prefix "$env:RUNNER_TEMP/companion-native" --no-save --no-package-lock electron@32.2.7 playwright@1.62.1
+      - name: Windows Electron shared notes smoke test
+        shell: pwsh
+        run: |
+          $env:NODE_PATH = "$env:RUNNER_TEMP/companion-native/node_modules"
+          node test/companion/native-smoke.cjs
