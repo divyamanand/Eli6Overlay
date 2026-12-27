@@ -11,6 +11,7 @@ const { execFileSync, spawnSync, fork }=require('node:child_process');
 const { once }=require('node:events');
 const { controllerTransport }=require('../../companion/transport');
 const { configFromArgs }=require('../../companion/serve');
+const {exportFixture}=require('./audio-export-test-utils');
 
 function openssl(args) { execFileSync('openssl',args,{stdio:'ignore',timeout:10000}); }
 
@@ -40,10 +41,12 @@ function request(base,route,{body=null,token=null,ca,headers={},tlsOptions={}}={
       ...(ca?{ca}:{}), ...tlsOptions,
       timeout:5000
     },res=>{
-      let text='';res.setEncoding('utf8');res.on('data',chunk=>{text+=chunk;});
+      const chunks=[];res.on('data',chunk=>chunks.push(chunk));
+      res.on('error',reject);
       res.on('end',()=>{
+        const bytes=Buffer.concat(chunks),text=bytes.toString('utf8');
         let json;try{json=JSON.parse(text);}catch{}
-        resolve({status:res.statusCode,text,json,headers:res.headers});
+        resolve({status:res.statusCode,text,json,bytes,headers:res.headers});
       });
     });
     req.on('error',reject);req.on('timeout',()=>req.destroy(new Error('Request timed out')));
@@ -113,4 +116,23 @@ test('HTTP invitation throttling is enforced over the wire', {timeout:15000},asy
   // The controller throttling does not disable the separate host stop/revoke endpoint.
   assert.equal((await request(hostUrl,'/api/host/revoke',{body:{},token:hostKey})).status,200);
   child.send('stop');await once(child,'exit');
+});
+
+
+test('explicit one-time WAV transfer through separate-process strict HTTPS', {timeout:30000},async t=>{
+  if(spawnSync('openssl',['version'],{stdio:'ignore'}).status!==0)return t.skip('OpenSSL CLI required');
+  const tls=await certificates(t);
+  const ca=await fs.readFile(tls.ca);
+  const f=await exportFixture(t,{env:{TEST_TLS_CERT:tls.cert,TEST_TLS_KEY:tls.key}});
+  const {code}=await f.local('invite');
+  const claimed=await request(f.url,'/api/controller/claim',{body:{code,deviceName:'TLS audio controller'},ca});
+  assert.equal(claimed.status,200);
+  const token=claimed.json.data.token;
+  const pair=await f.local('approve-pair');
+  const share=await f.local('offer',{controllerId:pair.id});
+  await assert.rejects(request(f.url,'/api/controller/audio-download',{body:{id:share.id},token}),/certificate|unable to verify/i);
+  const result=await request(f.url,'/api/controller/audio-download',{body:{id:share.id},token,ca});
+  assert.equal(result.status,200);assert.equal(result.headers['content-type'],'audio/wav');
+  assert.deepEqual(result.bytes,f.data);
+  assert.equal((await request(f.url,'/api/controller/audio-download',{body:{id:share.id},token,ca})).status,400);
 });

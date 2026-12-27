@@ -127,6 +127,10 @@ class PairingService {
     return this.#paired;
   }
 
+  // Internal use by transport adapters. Never expose this ID as a credential
+  // or use it in lieu of the peer-bound bearer authorization.
+  controllerId(token,peer=null){return this.#active(token,peer).id;}
+
   controllerStatus(token, peer = null) {
     this.expire();
     if (this.#pending && this.#pending.peer === peer && matches(token, this.#pending.digest)) {

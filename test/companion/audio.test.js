@@ -54,6 +54,9 @@ test('approval is not capture: explicit host start, unique local files, independ
     assert.equal(path.dirname(r.filename),path.join(await fs.realpath(folder),'Audio',r.source==='microphone'?'Microphone':'System'));
     assert.equal((await fs.readFile(r.filename)).subarray(0,4).toString(),'RIFF');
     assert.equal(r.size,364);
+    assert.equal(r.identity,undefined);
+    const saved=manager.getSavedRecording(r.id);
+    assert.equal(saved.filename,r.filename);assert.equal(saved.size,r.size);assert.equal(typeof saved.identity.ino,'string');
   }
   assert.notEqual(commands[0][3],commands[1][3]);
 });
@@ -101,6 +104,7 @@ test('worker errors are surfaced, never presented as a saved file',async t=>{
   const result=manager.snapshot().history[0];
   assert.equal(result.state,'error');assert.match(result.error,/Synthetic recorder failure/);
   assert.equal(result.filename,undefined);
+  assert.equal(manager.getSavedRecording(result.id),null);
 });
 
 test('path allocation rejects unsupported sources, relative paths, and redirected child directories',async t=>{

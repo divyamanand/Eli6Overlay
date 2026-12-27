@@ -5,6 +5,8 @@ const role = document.body.dataset.role;
 let token = null, busy = false, refreshing = false;
 let epoch = 0;
 let notesDirty=false,notesRevision=null,notesRequestId=null,notesFormVersion=0;
+let currentAudioShare=null,audioReceive=null,receivedAudio=null;
+const MAX_AUDIO_BYTES=256*1024*1024+65536;
 const sourceNames = { 'system-audio':'System audio', microphone:'Microphone', screen:'Screen', notes:'Shared notes' };
 const modes = { 'system-audio':['listen','record','transcribe'], microphone:['listen','record','transcribe'], screen:['preview','record','screenshot'], notes:['edit'] };
 const displayMode = { listen:'Listen live', record:'Record', transcribe:'Transcribe', preview:'Live preview', screenshot:'Screenshot', edit:'Request shared notes' };
@@ -110,6 +112,52 @@ function renderNotes(state) {
   }
 }
 
+function clearReceivedAudio(){
+  if(audioReceive){audioReceive.abort.abort();audioReceive=null;}
+  if(receivedAudio){
+    $('audio-player').pause();$('audio-player').removeAttribute('src');$('audio-player').load();
+    $('audio-download').removeAttribute('href');$('audio-download').removeAttribute('download');
+    URL.revokeObjectURL(receivedAudio.url);receivedAudio=null;
+  }
+}
+function renderAudio(share){
+  if(currentAudioShare?.id!==share?.id)clearReceivedAudio();
+  currentAudioShare=share||null;
+  const status=$('audio-share-status'),button=$('audio-receive'),received=$('audio-received');
+  received.hidden=!receivedAudio;button.hidden=!share||!!receivedAudio||share.state!=='ready'||!!audioReceive;
+  if(!share){status.textContent='No WAV file shared by the host.';return;}
+  const fileLabel=(sourceNames[share.source]||'Audio')+' · '+(share.size/1048576).toFixed(2)+' MB';
+  status.textContent=fileLabel+' · '+(receivedAudio?'Received':audioReceive?'Receiving…':share.state==='ready'?'Ready to receive':share.state==='sent'?'Already sent; ask the host to share again':'Transfer in progress');
+}
+async function receiveAudio(){
+  const share=currentAudioShare;
+  if(!token||!share||share.state!=='ready'||audioReceive||receivedAudio)return;
+  if(!Number.isSafeInteger(share.size)||share.size<44||share.size>MAX_AUDIO_BYTES){feedback('Invalid audio file size.',true);return;}
+  const request={abort:new AbortController(),token,id:share.id};audioReceive=request;renderAudio(share);
+  try{
+    const response=await fetch('/api/controller/audio-download',{method:'POST',cache:'no-store',
+      headers:{'Content-Type':'application/json',Authorization:'Bearer '+request.token},
+      body:JSON.stringify({id:request.id}),signal:request.abort.signal});
+    if(!response.ok){
+      const data=await response.json().catch(()=>null);
+      throw new Error(data?.error||'Audio transfer failed');
+    }
+    if(response.headers.get('Content-Type')!=='audio/wav'||Number(response.headers.get('Content-Length'))!==share.size)throw new Error('Unexpected audio response');
+    const blob=await response.blob();
+    if(blob.size!==share.size)throw new Error('Incomplete audio transfer');
+    if(audioReceive!==request||token!==request.token||currentAudioShare?.id!==request.id)return;
+    const url=URL.createObjectURL(blob);
+    receivedAudio={id:request.id,url};
+    $('audio-player').src=url;
+    $('audio-download').href=url;$('audio-download').download=share.name;
+    feedback('WAV received. Play it or download a local copy.');
+  }catch(e){
+    if(audioReceive===request&&!request.abort.signal.aborted)feedback(e.message,true);
+  }finally{
+    if(audioReceive===request){audioReceive=null;renderAudio(currentAudioShare);}
+  }
+}
+
 function controllerRender(state) {
   $('controller-login').hidden=true;
   $('controller-dashboard').hidden=false;
@@ -122,6 +170,8 @@ function controllerRender(state) {
   const notesCard=$('source-list').querySelector('[data-source-card="notes"]');
   if(notesCard)notesCard.hidden=!state.notesAvailable;
   renderNotes(state);
+  $('audio-panel').hidden=!state.localAudioAvailable&&!state.audioShare;
+  renderAudio(state.audioShare);
   const existing = [...state.pending,...state.approved];
   for (const button of $('source-list').querySelectorAll('button')) {
     button.disabled=existing.some(item=>item.source===button.dataset.source && item.mode===button.dataset.mode);
@@ -137,6 +187,7 @@ function controllerRender(state) {
 }
 
 function controllerReset() {
+  clearReceivedAudio();currentAudioShare=null;
   epoch++; token=null;notesDirty=false;notesRevision=null;notesRequestId=null;
   if($('notes-panel')){$('notes-panel').hidden=true;$('notes-text').value='';}
   $('controller-login').hidden=false; $('controller-dashboard').hidden=true; $('action-area').hidden=true;
@@ -179,6 +230,8 @@ if (role==='host') {
     }
   });
 } else {
+  $('audio-receive').addEventListener('click',receiveAudio);
+  window.addEventListener('pagehide',clearReceivedAudio);
   for (const [source,actions] of Object.entries(modes)) {
     const card=document.createElement('div'); card.className='source-card';card.dataset.sourceCard=source;
     if(source==='notes')card.hidden=true;
