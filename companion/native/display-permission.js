@@ -1,9 +1,9 @@
 'use strict';
 const {performance}=require('node:perf_hooks');
 
-// Electron 32's display-media request passes through a generic "media"
-// permission callback (with an empty mediaTypes array) before the separate
-// display handler. This preflight is NOT a source grant. Only the trusted
+// Electron 45 distinguishes display-capture from camera/microphone media.
+// Only video-only display requests with an explicit one-use permit may pass.
+// This preflight is NOT a source grant. Only the trusted
 // host renderer's explicit second Start action may open a short one-use
 // preflight; actual source selection still requires Chromium's userGesture,
 // video-only request, exact approved display and the live capture lease.
@@ -22,7 +22,7 @@ class DisplayPermission {
     return !!p&&p.id===id&&this.#clock()<p.until;
   }
   request(id,permission,details){
-    if(!this.#active(id)||this.#permit.requested||permission!=='media'||!Array.isArray(details?.mediaTypes)||details.mediaTypes.length!==0)return false;
+    if(!this.#active(id)||this.#permit.requested||permission!=='display-capture'||!Array.isArray(details?.mediaTypes)||details.mediaTypes.length!==1||details.mediaTypes[0]!=='video')return false;
     this.#permit.requested=true;
     return true;
   }

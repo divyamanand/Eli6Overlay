@@ -1,14 +1,15 @@
-# Companion Host — Windows x64 development preview (Phase 10)
+# Companion Host — Windows x64 development preview (Phase 11, 0.1.1)
 
 This distribution contains the visible Companion Host, not the upstream overlay.
-It is unsigned development software, using the same Electron 32.2.7 runtime as
-the preceding native tests. Do not deploy it as production software: update
-Electron to a supported release and sign/test the installer before distributing
-it to others. Windows 10/11 x64 support still needs physical-device validation.
+It is unsigned development software using the pinned Electron 45.8.2 release,
+supported at the time of the Phase 11 upgrade (December 2026). Do not deploy it
+as production software: refresh runtime security updates and sign/test the
+installer with a trusted publisher certificate before distribution. Windows
+10/11 x64 support still needs physical-device validation.
 
 ## Install or extract
 
-- Download the Windows preview artifact from the successful Phase 10 GitHub
+- Download the Windows preview artifact from the successful Phase 11 GitHub
   Actions run. Compare the installer or portable ZIP SHA-256 with
   `SHA256SUMS.txt` using `Get-FileHash -Algorithm SHA256 <file>`.
 - Run the installer normally, or extract the entire portable ZIP into a local
@@ -25,7 +26,8 @@ it to others. Windows 10/11 x64 support still needs physical-device validation.
 ## Connect your Mac or another Windows device
 
 The controller is a web page; it needs no installation. On a private network
-you control, identify the host's actual private IPv4 address and obtain a
+you control, expand **Connection details** on the host to see candidate local
+private IPv4 addresses at launch. Choose the correct network interface and obtain a
 certificate with that IP as a SAN, issued by a CA already trusted on the
 controller. Keep the associated PEM private key on the Windows host. Consult
 your network administrator if needed. Exit Companion Host, then launch it
@@ -37,7 +39,11 @@ The installer default is under `$env:LOCALAPPDATA\Programs\Companion Host`.
 The app refuses incomplete/mismatched TLS configuration and never uses
 unencrypted LAN HTTP. It does not automatically configure firewall access,
 certificate trust or network discovery. Do not forward ports to the internet,
-use a public interface, or ignore certificate warnings.
+use a public interface, or ignore certificate warnings. The local Connection
+details panel displays the configured transport and certificate SHA-256 fingerprint
+and expiry for troubleshooting, never the private key. The controller must still
+validate trust independently. Open setup guide opens this bundled local file. If
+configuration fails, the packaged app closes its listener and displays an error.
 
 When the host is visible, copy the controller HTTPS address from the host to
 the controller browser. Click Create invitation on the host, enter its
@@ -77,12 +83,16 @@ invitations, private keys, controller tokens, approved scopes or media content.
 
 On Windows x64 with Node 24, .NET SDK 8 and Inno Setup 6, from the repo root:
 
-    npm install --prefix "$env:TEMP/companion-pack-deps" --no-save --no-package-lock electron@32.2.7
+    $version = node -p "require('./companion/runtime').ELECTRON_VERSION"
+    npm install --prefix "$env:TEMP/companion-pack-deps" --no-save --no-package-lock "electron@$version"
+    node "$env:TEMP/companion-pack-deps/node_modules/electron/install.js"
     .\companion\packaging\build-windows.ps1 -ElectronDist "$env:TEMP/companion-pack-deps/node_modules/electron/dist" -WorkDir "$env:TEMP/companion-pack-work" -OutputDir "$env:TEMP/companion-pack-out"
 
 Use clean, unused WorkDir and OutputDir paths. The package uses the project MIT
 license, Electron/Chromium's distribution notices, the NAudio 2.2.1 license,
 and .NET runtime notices. GitHub CI builds and exercises both distributions
 on a hosted Windows runner with synthetic media, not a physical microphone.
+The build validates the exact runtime distribution version; native test jobs and
+the installer use the same pin in companion/runtime.js.
 
 Source: https://github.com/divyamanand/Eli6Overlay

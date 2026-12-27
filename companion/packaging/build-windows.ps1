@@ -7,6 +7,9 @@ $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $true
 $root = (Resolve-Path (Join-Path $PSScriptRoot '../..')).Path
 $ElectronDist = (Resolve-Path $ElectronDist).Path
+$expected = node -p "require(process.argv[1]).ELECTRON_VERSION" (Join-Path $root 'companion/runtime.js')
+$actual = (Get-Content -LiteralPath (Join-Path $ElectronDist 'version') -Raw).Trim().TrimStart('v')
+if ($actual -ne $expected) { throw "Unexpected Electron distribution: $actual; required $expected" }
 # Use a fresh directory so obsolete or unrelated binaries cannot enter the package.
 if ((Test-Path $WorkDir) -or (Test-Path $OutputDir)) { throw 'Use new work and output directories.' }
 New-Item -ItemType Directory -Path $WorkDir,$OutputDir | Out-Null
@@ -46,9 +49,9 @@ if (Test-Path $runtimeRoot) {
 $compiler = Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 6/ISCC.exe'
 if (!(Test-Path $compiler)) { throw 'Install Inno Setup 6 from its official publisher before packaging.' }
 & $compiler "/DStageDir=$stage" "/DOutputDir=$OutputDir" (Join-Path $PSScriptRoot 'windows.iss')
-$zip = Join-Path $OutputDir 'CompanionHost-0.1.0-preview-win-x64.zip'
+$zip = Join-Path $OutputDir 'CompanionHost-0.1.1-preview-win-x64.zip'
 Compress-Archive -Path (Join-Path $stage '*') -DestinationPath $zip -CompressionLevel Optimal
-$setup = Join-Path $OutputDir 'CompanionHost-0.1.0-preview-win-x64-Setup.exe'
+$setup = Join-Path $OutputDir 'CompanionHost-0.1.1-preview-win-x64-Setup.exe'
 if (!(Test-Path $setup) -or !(Test-Path $zip)) { throw 'Distribution files missing.' }
 Get-Item -LiteralPath $setup,$zip | ForEach-Object {
     $hash = Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256

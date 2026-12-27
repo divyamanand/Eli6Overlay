@@ -8,6 +8,7 @@ const fs=require('node:fs/promises');
 const os=require('node:os');
 const path=require('node:path');
 const assert=require('node:assert/strict');
+const {ELECTRON_VERSION}=require('../../companion/runtime');
 
 async function until(check,timeout=15000){
   const deadline=Date.now()+timeout;
@@ -20,7 +21,9 @@ async function until(check,timeout=15000){
   const root=await fs.mkdtemp(path.join(os.tmpdir(),'companion-native-screen-'));
   let desktop;
   try{
-    desktop=await _electron.launch({executablePath:require('electron'),args:[path.resolve(__dirname,'../../companion/native')]});
+    const packaged=process.env.COMPANION_TEST_EXE;
+    desktop=await _electron.launch({executablePath:packaged||require('electron'),args:packaged?[]:[path.resolve(__dirname,'../../companion/native')]});
+    assert.equal(await desktop.evaluate(()=>process.versions.electron),ELECTRON_VERSION);
     const host=await desktop.firstWindow();host.on('console',message=>{if(message.text().startsWith('Companion screen capture:'))console.log(message.text());});await host.getByText('Ready',{exact:true}).waitFor();
     // Only the native folder chooser is stubbed to pick this isolated temporary
     // destination. Capture permissions, source matching, data and UI use the
@@ -34,6 +37,14 @@ async function until(check,timeout=15000){
       await backdrop.loadURL('data:text/html;charset=utf-8,'+encodeURIComponent('<!doctype html><body style="background:#1d609d;color:#fff;font:40px sans-serif;padding:40px"><h1>Synthetic screen test</h1><p>Blue test pattern</p></body>'));
       backdrop.showInactive();
     },root);
+    // Before approval, even a display API call from the trusted renderer
+    // cannot acquire a track. No screen source grant is attempted by CI
+    // until the explicitly approved synthetic test.
+    const denied=await host.evaluate(async()=>{
+      try{const stream=await navigator.mediaDevices.getDisplayMedia({video:true,audio:false});stream.getTracks().forEach(t=>t.stop());return false;}
+      catch{return true;}
+    });
+    assert.equal(denied,true,'Unapproved display permission was granted');
     const base=await host.getByLabel('Controller address').inputValue();
     const api=(route,body={},auth=null)=>fetch(base+'/api/controller/'+route,{method:'POST',headers:{Origin:base,'Content-Type':'application/json',...(auth?{Authorization:'Bearer '+auth}:{})},body:JSON.stringify(body)});
     await host.getByRole('button',{name:'Choose screen folder'}).click();
