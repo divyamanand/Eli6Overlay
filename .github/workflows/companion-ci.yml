@@ -1,0 +1,42 @@
+name: Companion tests
+
+on:
+  pull_request:
+    paths:
+      - 'companion/**'
+      - 'test/companion/**'
+      - '.github/workflows/companion-ci.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  core:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Policy, storage and separate-process HTTP tests
+        run: node --test test/companion/session.test.js test/companion/media-files.test.js test/companion/two-process.test.js test/companion/pairing.test.js test/companion/pairing-http.test.js
+  browser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Install isolated browser test dependency
+        run: |
+          npm install --prefix "${RUNNER_TEMP}/companion-browser" --no-save --no-package-lock playwright@1.62.1
+          "${RUNNER_TEMP}/companion-browser/node_modules/.bin/playwright" install --with-deps chromium
+      - name: Host and controller browser smoke test
+        run: NODE_PATH="${RUNNER_TEMP}/companion-browser/node_modules" node test/companion/browser-smoke.cjs
