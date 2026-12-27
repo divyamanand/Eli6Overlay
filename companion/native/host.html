@@ -2,16 +2,18 @@
 <html lang="en">
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; base-uri 'none'; form-action 'none'">
-<title>Companion Host</title><link rel="stylesheet" href="native.css"><script src="host-renderer.js" defer></script>
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; media-src blob:; base-uri 'none'; form-action 'none'">
+<title>Companion Host</title><link rel="stylesheet" href="native.css"><script src="screen-renderer.js" defer></script><script src="host-renderer.js" defer></script>
 </head>
 <body><main>
-<div class="sticky-controls"><header><h1>Local sharing controls</h1><span id="status" class="pill">Starting</span></header>
+<div class="sticky-controls"><header><h1>Local sharing controls</h1><span id="status" class="pill">Starting</span></header><button id="revoke" class="stop" type="button">Stop all &amp; disconnect</button>
 <p class="record-indicator" id="record-indicator" role="status" aria-live="polite" hidden></p>
 <div id="share-controls" hidden><p id="share-indicator" class="record-indicator" role="status" aria-live="polite"></p><button id="revoke-audio" type="button" class="secondary">Revoke audio share</button></div>
 <div id="transcript-share-controls" hidden><p id="transcript-share-indicator" class="record-indicator" role="status"></p><button id="revoke-transcript" type="button" class="secondary">Revoke transcript share</button></div>
-<button id="revoke" class="stop" type="button">Stop all &amp; disconnect</button></div>
-<div class="notice">Keep this window visible during sharing. Audio recording requires local approval and a separate Start action. Minimizing or closing revokes sharing. Live listening also requires approval, local Enable, and a listener action. Screen capture is not connected.</div>
+<div id="screen-live-controls" hidden><p id="screen-live-label" class="record-indicator" role="status"></p><p class="sub">Only the display containing these visible controls will be captured. No audio.</p><button id="screen-start" type="button" hidden>Start sharing this display</button><button id="screen-finish" type="button" hidden>Finish video &amp; save</button></div>
+<div id="screen-share-controls" hidden><p id="screen-share-indicator" class="record-indicator"></p><button id="revoke-screen" type="button" class="secondary">Revoke screen file share</button></div>
+</div>
+<div class="notice">Keep this window visible during sharing. Audio recording requires local approval and a separate Start action. Minimizing or closing revokes sharing. Live listening also requires approval, local Enable, and a listener action. Screen sharing is separate and requires local Prepare and Start. Keep the controls on the display you intend to share.</div>
 <section><h2>Connect your controller</h2><label for="controller-url">Controller address</label><input id="controller-url" readonly>
 <button id="invite" type="button">Create invitation</button>
 <div id="invite-box" hidden><label for="invite-code">One-time pairing invitation</label><input id="invite-code" readonly><p id="invite-time" class="sub"></p></div>
@@ -25,6 +27,7 @@
 <label for="tool-model">Local model (.bin)</label><input id="tool-model" readonly placeholder="Not selected"><button type="button" class="secondary" data-tool="model">Choose model</button>
 <label for="transcription-language">Speech language</label><select id="transcription-language"><option value="auto">Auto-detect</option><option value="en">English</option><option value="hi">Hindi</option><option value="pa">Punjabi</option><option value="te">Telugu</option></select>
 <p id="transcription-status" class="sub"></p></section>
+<section id="screen-storage" hidden><h2>Screen storage</h2><p class="sub">Screenshots and short WebM recordings are saved here. Live preview is not stored.</p><label for="screen-folder">Local screen save folder</label><input id="screen-folder" readonly placeholder="No folder selected"><button type="button" id="choose-screen-folder" class="secondary">Choose screen folder</button><div id="screen-files"></div></section>
 <section><h2>Currently approved</h2><div id="approved"></div><p id="notes-status" class="sub"></p></section>
 <section><h2>Recordings this app session</h2><p class="sub">Only a completed file you explicitly share can be received by the current paired device. A received copy cannot be recalled.</p><div id="recording-files"></div></section>
 <section id="transcript-result" hidden><h2>Review transcript</h2><p id="transcript-result-label" class="sub"></p><label for="transcript-text">Recognized text</label><textarea id="transcript-text" rows="8" readonly></textarea><div id="transcript-actions" class="transcript-actions"></div><p class="sub">Review for errors before sharing or saving. A received copy cannot be recalled.</p></section>

@@ -2,12 +2,12 @@
 <html lang="en">
 <head>
   <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-  <title>Companion · Controller</title><link rel="stylesheet" href="/app.css"><script src="/live-player.js" defer></script><script src="/app.js" defer></script>
+  <title>Companion · Controller</title><link rel="stylesheet" href="/app.css"><script src="/live-player.js" defer></script><script src="/screen-controller.js" defer></script><script src="/app.js" defer></script>
 </head>
 <body data-role="controller">
 <main>
   <header><div><p class="eyebrow">COMPANION / CONTROLLER</p><h1>Control center</h1><p class="sub">Send requests to your approved host session.</p></div><span class="pill" id="connection">Disconnected</span></header>
-  <div class="notice" role="status">Shared notes and local audio recording require native host approval. Completed WAV files can be shared explicitly by the host. Live audio requires a separate local Enable action. Optional offline transcription uses a completed WAV and separate local approval. Screen capture is not connected.</div>
+  <div class="notice" role="status">Shared notes and local audio recording require native host approval. Completed WAV files can be shared explicitly by the host. Live audio requires a separate local Enable action. Optional offline transcription uses a completed WAV and separate local approval. Screen actions require local preparation and Start on the host.</div>
   <section id="controller-login" class="panel">
     <h2>Connect a device</h2>
     <form id="pair-form"><label for="device-name">Device name</label><input id="device-name" maxlength="80" required placeholder="My laptop"><label for="pair-code">One-time invitation</label><input id="pair-code" type="password" autocomplete="off" spellcheck="false" required placeholder="Invitation from host"><button type="submit">Request pairing</button></form>
@@ -53,6 +53,15 @@
           <button type="button" id="transcript-copy">Copy transcript</button><a id="transcript-download" class="audio-download">Download TXT</a>
           <p class="sub">Review the text for errors, then paste it into the application you choose.</p>
         </div>
+      </section>
+      <section class="panel" id="screen-panel" hidden>
+        <h2>Screen sharing</h2><p class="sub" id="screen-preview-status">No screen action enabled by the host.</p>
+        <button id="screen-view" type="button" hidden>View live preview</button><button id="screen-stop-view" type="button" class="danger" hidden>Stop screen preview</button>
+        <button id="screen-finish-video" type="button" hidden>Finish &amp; save video on host</button>
+        <img id="screen-preview" alt="Approved live preview" hidden>
+        <h3>Shared screenshot or video</h3><p class="sub" id="screen-file-status">No screen file shared by the host.</p>
+        <button id="screen-receive" type="button" hidden>Receive screen file</button>
+        <div id="screen-received" hidden><img id="screen-image" alt="Received screenshot" hidden><video id="screen-video" controls preload="metadata" hidden></video><a class="audio-download" id="screen-download">Download screen file</a></div>
       </section>
       <div class="columns">
         <section class="panel"><h2>Pending requests</h2><div id="pending" class="requests"></div></section>

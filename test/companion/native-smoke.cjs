@@ -76,6 +76,23 @@ async function until(check,timeout=10000){
     assert.equal(await host.locator('#transcript-result').isVisible(),false);
     await host.locator('#approved').getByRole('button',{name:'Stop',exact:true}).click();
     await host.locator('#approved').getByText('No approved requests.').waitFor();
+    // Screen approvals do not grant or capture automatically. Prepare is a
+    // second local action, followed by a separate user-gesture Start.
+    const asked=await api('/api/controller/request',{source:'screen',mode:'preview'},token);
+    await host.locator('#pending').getByText('Screen',{exact:true}).waitFor();
+    await host.locator('#pending').getByRole('button',{name:'Approve',exact:true}).click();
+    await host.getByRole('button',{name:'Prepare live preview'}).waitFor();
+    assert.equal((await api('/api/controller/status',{},token)).value.data.screenCapture,null);
+    assert.equal(await host.locator('#screen-start').isVisible(),false);
+    await host.getByRole('button',{name:'Prepare live preview'}).click();
+    await host.getByRole('button',{name:'Start sharing this display'}).waitFor();
+    const screenState=(await api('/api/controller/status',{},token)).value.data.screenCapture;
+    assert.equal(screenState.state,'armed');
+    assert.equal((await api('/api/controller/screen-frame',{id:screenState.id},token)).status,400);
+    assert.equal((await api('/api/controller/screen-start',{id:asked.value.data.id},token)).status,404);
+    await host.locator('#approved').getByRole('button',{name:'Stop',exact:true}).click();
+    await host.locator('#approved').getByText('No approved requests.').waitFor();
+    assert.equal(await host.locator('#screen-start').isVisible(),false);
     const before=await api('/api/controller/notes',{text:'not approved'},token);
     assert.equal(before.status,400);
     await api('/api/controller/request',{source:'notes',mode:'edit'},token);

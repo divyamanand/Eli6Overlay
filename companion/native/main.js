@@ -1,6 +1,6 @@
 'use strict';
 
-const { app, BrowserWindow, ipcMain, screen, session, powerMonitor, dialog, clipboard }=require('electron');
+const { app, BrowserWindow, ipcMain, screen, session, powerMonitor, dialog, clipboard, desktopCapturer }=require('electron');
 const path=require('node:path');
 const fs=require('node:fs');
 const fsp=require('node:fs/promises');
@@ -16,6 +16,7 @@ const { AudioExports }=require('../audio-exports');
 const { LiveAudio }=require('../live-audio');
 const { OfflineTranscriptions }=require('../transcription');
 const { TranscriptShares }=require('../transcript-shares');
+const { ScreenCapture,ScreenFiles,modeLabel }=require('../screen-capture');
 
 app.setName('Companion Host');
 
@@ -23,7 +24,8 @@ const hostHtml=path.join(__dirname,'host.html'),notesHtml=path.join(__dirname,'n
 const notes=new SharedNotes();
 const audioAvailable=process.platform==='win32'&&fs.existsSync(helperPath);
 const service=new PairingService({notes,audioStatus:audioAvailable?()=>recordings.snapshot().active:null});
-let audioFolder=null,rendererSeen=-Infinity;
+let audioFolder=null,screenFolder=null,rendererSeen=-Infinity;
+const screenAvailable=process.platform==='win32';
 const transcriptionTools={ffmpeg:null,whisper:null,model:null};
 const recordings=new AudioRecordings({
   isAllowed:(id,source)=>audioAvailable&&hostVisible()&&performance.now()-rendererSeen<2000&&
@@ -61,6 +63,32 @@ const transcriptShares=new TranscriptShares({
   getControllerId:()=>audioAvailable&&hostVisible()&&performance.now()-rendererSeen<2000?service.hostStatus().controller?.id??null:null,
   onChange:refreshTitle,
 });
+function currentDisplay(){
+  if(!hostVisible())return null;
+  try{return String(screen.getDisplayMatching(host.getBounds()).id);}catch{return null;}
+}
+const screenFiles=new ScreenFiles({
+  getControllerId:()=>screenAvailable&&hostVisible()&&performance.now()-rendererSeen<2000?service.hostStatus().controller?.id??null:null,
+  onChange:refreshTitle,
+});
+const screenCapture=new ScreenCapture({
+  isAllowed:(scopeId,mode,controllerId,displayId)=>{
+    if(!screenAvailable||currentDisplay()!==displayId||performance.now()-rendererSeen>=2000||transcriptions.snapshot().active)return false;
+    const state=service.hostStatus();
+    return state.controller?.id===controllerId&&state.approved.some(r=>r.id===scopeId&&r.source==='screen'&&r.mode===mode);
+  },
+  save:async selection=>{
+    try{const file=await screenFiles.save(selection);notice='Saved screen file to '+file.filename;return file;}catch(error){notice='Could not save the screen file: '+error.message;throw error;}
+  },
+  onFinishRequest:id=>{
+    if(host&&!host.isDestroyed()&&!host.webContents.isDestroyed())host.webContents.send('companion:screen-finish',id);
+  },
+  onStop:({id,scopeId,reason})=>{
+    service.stopScope(scopeId);notice=reason;
+    if(host&&!host.isDestroyed()&&!host.webContents.isDestroyed())host.webContents.send('companion:screen-stop',id);
+  },
+  onChange:refreshTitle,
+});
 function refreshTitle(){
   if(host&&!host.isDestroyed()){
     const active=recordings.snapshot().active;
@@ -72,6 +100,9 @@ function refreshTitle(){
     if(transcript&&transcript.state==='ready')labels.push('Transcript share ready');
     const share=audioExports.hostStatus();
     if(share&&share.state!=='sent')labels.push('Audio share '+share.state);
+    const screenState=screenCapture.hostStatus();
+    if(screenState)labels.push('Screen '+modeLabel(screenState.mode)+' '+screenState.state);
+    if(screenFiles.hostStatus()?.state==='ready')labels.push('Screen file share ready');
     host.setTitle('Companion Host – '+(labels.join(' / ')||'Local sharing controls'));
   }
 }
@@ -107,6 +138,7 @@ function revokeAll(message=''){
   transcriptions.stopAll();
   transcriptShares.revoke();
   audioExports.revoke();
+  screenCapture.stop();screenFiles.revoke();
   discardNoteWindow();
   if(message)notice=message;
 }
@@ -179,10 +211,26 @@ async function localAction(action,body={}){
       service.approveScope(body.id);notice='';break;
     }
     case 'deny-scope':service.denyScope(body.id);break;
-    case 'stop-scope':service.stopScope(body.id);recordings.stop(body.id);liveAudio.stop(body.id);transcriptions.stop(body.id);break;
-    case 'revoke':service.revoke();recordings.stopAll();liveAudio.stopAll();transcriptions.stopAll();transcriptShares.revoke();audioExports.revoke();notice='Disconnected. All requests revoked.';break;
+    case 'stop-scope':service.stopScope(body.id);recordings.stop(body.id);liveAudio.stop(body.id);transcriptions.stop(body.id);screenCapture.stop(body.id);break;
+    case 'revoke':service.revoke();recordings.stopAll();liveAudio.stopAll();transcriptions.stopAll();transcriptShares.revoke();audioExports.revoke();screenCapture.stop();screenFiles.revoke();notice='Disconnected. All requests revoked.';break;
+    case 'choose-screen-folder':{
+      if(!screenAvailable||screenCapture.hostStatus()||recordings.snapshot().active.length||liveAudio.hostStatus().length||transcriptions.snapshot().active||screenFiles.snapshot().saving)throw new Error('Stop current capture before choosing a screen file folder');
+      const selected=await dialog.showOpenDialog(host,{title:'Choose local screenshot and video folder',properties:['openDirectory','createDirectory']});
+      if(!selected.canceled&&selected.filePaths.length===1&&hostVisible())screenFolder=selected.filePaths[0];
+      break;
+    }
+    case 'arm-screen':{
+      if(!screenAvailable||screenFiles.snapshot().saving)throw new Error('Screen capture unavailable or saving');
+      const scope=service.hostStatus().approved.find(r=>r.id===body.id&&r.source==='screen');
+      if(!scope)throw new Error('Approve the individual screen request first');
+      screenCapture.arm({scopeId:scope.id,mode:scope.mode,controllerId:body.controllerId,displayId:currentDisplay(),root:screenFolder});
+      notice='Ready for a second local Start action on the display containing these controls.';
+      break;
+    }
+    case 'offer-screen':screenFiles.offer(body.id,body.controllerId);notice='One-time screen file share approved.';break;
+    case 'revoke-screen':screenFiles.revoke(body.id);notice='Screen file share revoked.';break;
     case 'choose-recording-folder':{
-      if(!audioAvailable||recordings.snapshot().active.length||liveAudio.hostStatus().length||transcriptions.snapshot().active)throw new Error('Folder selection unavailable during capture, transcription or without the Windows recorder');
+      if(!audioAvailable||recordings.snapshot().active.length||liveAudio.hostStatus().length||transcriptions.snapshot().active||screenCapture.hostStatus())throw new Error('Folder selection unavailable during capture, transcription or without the Windows recorder');
       const selected=await dialog.showOpenDialog(host,{title:'Choose a local audio recording folder',properties:['openDirectory','createDirectory']});
       if(!selected.canceled&&selected.filePaths.length===1&&hostVisible())audioFolder=selected.filePaths[0];
       break;
@@ -195,7 +243,7 @@ async function localAction(action,body={}){
     }
     case 'revoke-audio':audioExports.revoke(body.id);notice='Audio share revoked.';break;
     case 'choose-transcription-tool':{
-      if(!audioAvailable||transcriptions.snapshot().active||recordings.snapshot().active.length||liveAudio.hostStatus().length)
+      if(!audioAvailable||transcriptions.snapshot().active||recordings.snapshot().active.length||liveAudio.hostStatus().length||screenCapture.hostStatus())
         throw new Error('Stop capture or transcription before configuring local tools');
       const kind=body.kind;
       if(!Object.hasOwn(transcriptionTools,kind))throw new Error('Unknown local transcription tool');
@@ -206,7 +254,7 @@ async function localAction(action,body={}){
     }
     case 'start-transcription':{
       if(!Object.values(transcriptionTools).every(Boolean))throw new Error('Choose FFmpeg, whisper-cli and a local model first');
-      if(recordings.snapshot().active.length||liveAudio.hostStatus().length)throw new Error('Stop capture before offline transcription');
+      if(recordings.snapshot().active.length||liveAudio.hostStatus().length||screenCapture.hostStatus())throw new Error('Stop capture before offline transcription');
       transcriptions.start({recordingId:body.recordingId,scopeId:body.id,controllerId:body.controllerId,language:body.language,tools:{...transcriptionTools}});
       notice='Processing the selected WAV locally; no transcript is shared automatically.';
       break;
@@ -225,7 +273,7 @@ async function localAction(action,body={}){
       clipboard.writeText(result.text);notice='Transcript copied locally.';break;
     }
     case 'save-transcript':{
-      if(transcriptions.snapshot().active||recordings.snapshot().active.length||liveAudio.hostStatus().length)throw new Error('Stop capture or transcription before choosing a save destination');
+      if(transcriptions.snapshot().active||recordings.snapshot().active.length||liveAudio.hostStatus().length||screenCapture.hostStatus())throw new Error('Stop capture or transcription before choosing a save destination');
       if(!transcriptions.getResult(body.id))throw new Error('The transcript is no longer available');
       const selected=await dialog.showSaveDialog(host,{title:'Save reviewed transcript',defaultPath:'transcript.txt',filters:[{name:'Text file',extensions:['txt']}]});
       if(selected.canceled)break;
@@ -252,20 +300,61 @@ async function localAction(action,body={}){
     }
     default:throw new Error('Unknown host action');
   }
-  syncNotes();recordings.reconcile();audioExports.reconcile();liveAudio.reconcile();transcriptions.reconcile();transcriptShares.reconcile();
-  return{state:service.hostStatus(),audio:{available:audioAvailable,folder:audioFolder,...recordings.snapshot(),share:audioExports.hostStatus(),live:liveAudio.hostStatus()},transcription:{available:audioAvailable,tools:{...transcriptionTools},...transcriptions.snapshot(),share:transcriptShares.hostStatus()},controllerUrl:runtime.controllerUrl,notice,result};
+  syncNotes();recordings.reconcile();audioExports.reconcile();liveAudio.reconcile();transcriptions.reconcile();transcriptShares.reconcile();screenCapture.reconcile();screenFiles.reconcile();
+  return{state:service.hostStatus(),screen:{available:screenAvailable,folder:screenFolder,active:screenCapture.hostStatus(),...screenFiles.snapshot()},audio:{available:audioAvailable,folder:audioFolder,...recordings.snapshot(),share:audioExports.hostStatus(),live:liveAudio.hostStatus()},transcription:{available:audioAvailable,tools:{...transcriptionTools},...transcriptions.snapshot(),share:transcriptShares.hostStatus()},controllerUrl:runtime.controllerUrl,notice,result};
 }
 function trustedSender(event){
   if(!host||host.isDestroyed()||event.sender!==host.webContents||!event.senderFrame||event.senderFrame.parent!==null)return false;
   try{return path.resolve(fileURLToPath(event.senderFrame.url))===path.resolve(hostHtml);}catch{return false;}
 }
 
+function trustedScreenFrame(frame){
+  if(!host||host.isDestroyed()||!frame)return false;
+  const main=host.webContents.mainFrame;
+  return frame.processId===main.processId&&frame.routingId===main.routingId&&trustedSender({sender:host.webContents,senderFrame:frame});
+}
+function screenPermission(contents,permission,details){
+  if(!screenAvailable||permission!=='display-capture'||!host||contents!==host.webContents||details?.isMainFrame!==true||!trustedScreenFrame(contents.mainFrame))return false;
+  const active=screenCapture.hostStatus();
+  return !!active&&['armed','starting'].includes(active.state);
+}
+async function grantScreen(request,callback){
+  let reservation=null;
+  try{
+    if(!screenAvailable||!request.userGesture||!request.videoRequested||request.audioRequested||!trustedScreenFrame(request.frame))throw new Error();
+    const armed=screenCapture.hostStatus();
+    if(armed?.state!=='armed')throw new Error();
+    reservation=screenCapture.reserve(armed.id);
+    // Enumerate source identifiers only; no other monitor thumbnails.
+    const sources=await desktopCapturer.getSources({types:['screen'],thumbnailSize:{width:0,height:0},fetchWindowIcons:false});
+    const matching=sources.filter(s=>s.display_id===reservation.displayId);
+    const active=screenCapture.hostStatus();
+    if(matching.length!==1||active?.id!==reservation.id||active.state!=='starting'||!trustedScreenFrame(request.frame))throw new Error();
+    callback({video:matching[0]});
+  }catch{
+    if(reservation&&screenCapture.hostStatus()?.id===reservation.id)screenCapture.stop(reservation.scopeId,'Display capture was denied or unavailable.');
+    callback({});
+  }
+}
+async function screenAction(action,body){
+  if(!body||typeof body!=='object'||Array.isArray(body)||typeof body.id!=='string')throw new Error('Invalid local screen action');
+  const state=screenCapture.hostStatus();
+  if(!state||state.id!==body.id)throw new Error('Screen approval ended');
+  switch(action){
+    case 'activate':return screenCapture.activate(body.id);
+    case 'frame':return screenCapture.publish(body.id,body.data);
+    case 'complete':return await screenCapture.complete(body.id,body.data);
+    case 'stop':return screenCapture.stop(state.scopeId);
+    default:throw new Error('Unknown local screen action');
+  }
+}
 async function start(){
   const config=await configFromArgs(nativeArgs(process.argv,app.getAppPath(),app.isPackaged));
   if(config.help)throw new Error('Use companion/serve.js --help for the transport options.');
-  session.defaultSession.setPermissionRequestHandler((_contents,_permission,callback)=>callback(false));
-  session.defaultSession.setPermissionCheckHandler(()=>false);
-  runtime=await startCompanion({...config,hostHttp:false,service,audioExports:audioAvailable?audioExports:null,liveAudio:audioAvailable?liveAudio:null,transcriptShares:audioAvailable?transcriptShares:null});
+  session.defaultSession.setPermissionRequestHandler((contents,permission,callback,details)=>callback(screenPermission(contents,permission,details)));
+  session.defaultSession.setPermissionCheckHandler((contents,permission,_origin,details)=>screenPermission(contents,permission,details));
+  session.defaultSession.setDisplayMediaRequestHandler(grantScreen);
+  runtime=await startCompanion({...config,hostHttp:false,service,audioExports:audioAvailable?audioExports:null,liveAudio:audioAvailable?liveAudio:null,transcriptShares:audioAvailable?transcriptShares:null,screenCapture:screenAvailable?screenCapture:null,screenFiles:screenAvailable?screenFiles:null});
   const area=screen.getPrimaryDisplay().workArea;
   host=new BrowserWindow({
     title:'Companion Host – Local sharing controls',x:area.x+8,y:area.y+8,
@@ -280,6 +369,12 @@ async function start(){
     rendererSeen=performance.now();
     try{return{ok:true,...await localAction(action,body)};}catch(error){return{ok:false,error:error.message};}
   });
+  ipcMain.handle('companion:screen',async(event,action,body)=>{
+    if(!trustedSender(event))return{ok:false,error:'Local screen action denied'};
+    try{return{ok:true,data:await screenAction(action,body)};}catch(error){return{ok:false,error:error.message};}
+  });
+  screen.on('display-removed',()=>screenCapture.stop(null,'Display disconnected.'));
+  screen.on('display-metrics-changed',()=>screenCapture.stop(null,'Display configuration changed.'));
   host.on('move',()=>{if(!hostVisible())revokeAll('Host controls moved outside the visible work area.');});
   host.on('resize',()=>{if(!hostVisible())revokeAll('Host controls moved outside the visible work area.');});
   powerMonitor.on('lock-screen',()=>{locked=true;revokeAll('Screen locked; session revoked.');});
@@ -298,7 +393,7 @@ async function start(){
   await host.loadFile(hostHtml);
   hostReady=true;host.show();refreshPresence();
   timer=setInterval(()=>{
-    try{refreshPresence();syncNotes();recordings.reconcile();audioExports.reconcile();liveAudio.reconcile();transcriptions.reconcile();transcriptShares.reconcile();}
+    try{refreshPresence();syncNotes();recordings.reconcile();audioExports.reconcile();liveAudio.reconcile();transcriptions.reconcile();transcriptShares.reconcile();screenCapture.reconcile();screenFiles.reconcile();}
     catch{revokeAll('Host controls could not be verified; session revoked.');}
   },250);
 }
@@ -308,7 +403,7 @@ app.on('before-quit',event=>{
   event.preventDefault();closing=true;
   if(timer)clearInterval(timer);
   revokeAll();
-  ipcMain.removeHandler('companion:host');
+  ipcMain.removeHandler('companion:host');ipcMain.removeHandler('companion:screen');
   Promise.allSettled([recordings.stopAll(),liveAudio.stopAll(),transcriptions.stopAll(),Promise.resolve(runtime?.close())]).finally(()=>app.quit());
 });
 app.whenReady().then(start).catch(error=>{console.error('Companion could not start: '+error.message);app.quit();});

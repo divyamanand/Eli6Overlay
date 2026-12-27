@@ -11,3 +11,5 @@ h1{font-size:19px;margin:0;letter-spacing:-.025em}h2{font-size:15px;margin:0 0 1
 #share-controls{margin-bottom:8px}#share-controls .record-indicator{overflow-wrap:anywhere}#share-controls button{margin-bottom:3px}
 
 #transcript-share-controls{margin-bottom:8px}#transcript-share-indicator{overflow-wrap:anywhere}textarea,select{font:inherit;width:100%;border:1px solid var(--line);border-radius:7px;background:#fafcf9;color:var(--ink);padding:9px;margin-bottom:8px}textarea{resize:vertical}.transcript-actions{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:8px}#transcription-status{margin-top:8px}
+
+#screen-live-controls,#screen-share-controls{margin-bottom:8px}#screen-live-controls .sub{margin-bottom:6px}#screen-live-controls button,#screen-share-controls button{margin-bottom:5px}#screen-files{margin-top:8px}#screen-files button{margin-top:6px}
