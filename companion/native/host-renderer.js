@@ -39,6 +39,9 @@ function render(result){
     if(d.saved&&!d.share&&s.controller&&!d.saving)screenFiles.append(button('Share screen file with '+s.controller.deviceName,'offer-screen',d.saved.id,'',{controllerId:s.controller.id}));
   }
   $('controller-url').value=result.controllerUrl;
+  $('connection-help').textContent=result.controllerUrl.startsWith('https:')?'Open this HTTPS address in the controller browser. Verify its certificate before entering the invitation.':'Local test only. For another device, use the private HTTPS setup described in the included Windows setup guide.';
+  $('settings-file').textContent=result.settingsFile;
+  $('reset-preferences').disabled=captureBusy||!!t.active||d.saving;
   const indicator=$('record-indicator');
   indicator.hidden=!a.active.length&&!a.live.length&&!t.active;
   indicator.textContent=[...a.active.map(r=>labels[r.source]+' RECORD · '+r.state.toUpperCase()),
@@ -140,6 +143,8 @@ async function perform(action,body={}){
   catch(e){if(current===generation)$('feedback').textContent=e.message;}
   finally{if(current===generation)busy=false;}
 }
+$('copy-controller-url').addEventListener('click',()=>perform('copy-controller-url'));
+$('reset-preferences').addEventListener('click',()=>perform('reset-preferences'));
 $('invite').addEventListener('click',()=>perform('invite'));
 $('revoke').addEventListener('click',()=>perform('revoke'));
 $('revoke-audio').addEventListener('click',()=>{if(shareId)perform('revoke-audio',{id:shareId});});

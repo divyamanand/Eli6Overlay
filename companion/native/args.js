@@ -8,7 +8,14 @@ const path=require('node:path');
  */
 function nativeArgs(argv,appPath,isPackaged=false){
   if(!Array.isArray(argv)||typeof appPath!=='string')throw new Error('Invalid native arguments');
-  if(isPackaged)return argv.slice(1);
+  if(isPackaged){
+    // Packaged Playwright launches prepend two ephemeral, loopback debug
+    // switches. Never discard unknown switches or arbitrary positional input.
+    const args=argv.slice(1);
+    if(args[0]==='--inspect=0')args.shift();
+    if(args[0]==='--remote-debugging-port=0')args.shift();
+    return args;
+  }
   const normalize=p=>{
     const absolute=path.resolve(p);
     return process.platform==='win32'?absolute.toLowerCase():absolute;
