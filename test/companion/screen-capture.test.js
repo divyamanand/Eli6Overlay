@@ -83,26 +83,30 @@ test('screenshot and video are separately authorized, completed locally, and sto
 });
 
 
-test('Electron 32 one-use display preflight is not a camera or microphone grant',()=>{
+test('Electron 45 one-use display permission rejects camera, microphone and unapproved display requests',()=>{
   const {DisplayPermission}=require('../../companion/native/display-permission');
   let clock=0;const permit=new DisplayPermission({clock:()=>clock,duration:100});
-  assert.equal(permit.request('id','media',{mediaTypes:[]}),false);
+  const display={mediaTypes:['video']};
+  assert.equal(permit.request('id','display-capture',display),false);
   permit.begin('id');
   assert.throws(()=>permit.begin('id'),/already/);
-  assert.equal(permit.request('wrong','media',{mediaTypes:[]}),false);
-  assert.equal(permit.request('id','media',{mediaTypes:['video']}),false);
-  assert.equal(permit.request('id','media',{mediaTypes:['audio']}),false);
-  assert.equal(permit.request('id','media',{}),false);
-  assert.equal(permit.request('id','geolocation',{mediaTypes:[]}),false);
+  assert.equal(permit.request('wrong','display-capture',display),false);
+  for(const mediaTypes of [[],['video'],['audio'],['audio','video']]){
+    assert.equal(permit.request('id','media',{mediaTypes}),false);
+  }
+  for(const mediaTypes of [[],['audio'],['video','audio'],['video','video'],undefined]){
+    assert.equal(permit.request('id','display-capture',{mediaTypes}),false);
+  }
+  assert.equal(permit.request('id','geolocation',display),false);
   assert.equal(permit.take('id'),false);
-  assert.equal(permit.request('id','media',{mediaTypes:[]}),true);
-  assert.equal(permit.request('id','media',{mediaTypes:[]}),false);
+  assert.equal(permit.request('id','display-capture',display),true);
+  assert.equal(permit.request('id','display-capture',display),false);
   assert.equal(permit.take('wrong'),false);
   assert.equal(permit.take('id'),true);
   assert.equal(permit.take('id'),false);
   permit.begin('new');clock=100;
-  assert.equal(permit.request('new','media',{mediaTypes:[]}),false);
+  assert.equal(permit.request('new','display-capture',display),false);
   permit.revoke('new');permit.begin('next');
-  assert.equal(permit.request('next','media',{mediaTypes:[]}),true);
+  assert.equal(permit.request('next','display-capture',display),true);
   permit.revoke();assert.equal(permit.take('next'),false);
 });

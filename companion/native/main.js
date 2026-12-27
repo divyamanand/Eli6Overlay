@@ -1,6 +1,6 @@
 'use strict';
 
-const { app, BrowserWindow, ipcMain, screen, session, powerMonitor, dialog, clipboard, desktopCapturer }=require('electron');
+const { app, BrowserWindow, ipcMain, screen, session, powerMonitor, dialog, clipboard, desktopCapturer, shell }=require('electron');
 const path=require('node:path');
 const fs=require('node:fs');
 const fsp=require('node:fs/promises');
@@ -19,6 +19,8 @@ const { TranscriptShares }=require('../transcript-shares');
 const { ScreenCapture,ScreenFiles,modeLabel }=require('../screen-capture');
 const { DisplayPermission }=require('./display-permission');
 const { SettingsStore,empty,localPath }=require('./settings');
+const {assertRuntime}=require('../runtime');
+const {connectionDetails,currentPrivateInterfaces}=require('./connection-details');
 
 app.setName('Companion Host');
 
@@ -29,7 +31,7 @@ const service=new PairingService({notes,audioStatus:audioAvailable?()=>recording
 let audioFolder=null,screenFolder=null,rendererSeen=-Infinity;
 const screenAvailable=process.platform==='win32';
 const transcriptionTools={ffmpeg:null,whisper:null,model:null};
-let settingsStore=null;
+let settingsStore=null,connectionInfo=null;
 async function saveSettings(){
   await settingsStore.save({version:1,audioFolder,screenFolder,transcriptionTools});
 }
@@ -208,6 +210,12 @@ async function localAction(action,body={}){
   let result;
   switch(action){
     case 'status':break;
+    case 'open-setup-guide':{
+      const guide=app.isPackaged?path.join(process.resourcesPath,'..','SETUP.md'):path.join(__dirname,'..','..','docs','companion-windows-preview.md');
+      const error=await shell.openPath(guide);
+      if(error)throw new Error('Open the setup guide manually at '+guide);
+      notice='Setup guide opened locally.';break;
+    }
     case 'copy-controller-url':
       clipboard.writeText(runtime.controllerUrl);notice='Controller address copied.';break;
     case 'reset-preferences':{
@@ -324,7 +332,7 @@ async function localAction(action,body={}){
     default:throw new Error('Unknown host action');
   }
   syncNotes();recordings.reconcile();audioExports.reconcile();liveAudio.reconcile();transcriptions.reconcile();transcriptShares.reconcile();screenCapture.reconcile();screenFiles.reconcile();
-  return{state:service.hostStatus(),screen:{available:screenAvailable,folder:screenFolder,active:screenCapture.hostStatus(),...screenFiles.snapshot()},audio:{available:audioAvailable,folder:audioFolder,...recordings.snapshot(),share:audioExports.hostStatus(),live:liveAudio.hostStatus()},transcription:{available:audioAvailable,tools:{...transcriptionTools},...transcriptions.snapshot(),share:transcriptShares.hostStatus()},controllerUrl:runtime.controllerUrl,settingsFile:settingsStore.filename,notice,result};
+  return{state:service.hostStatus(),screen:{available:screenAvailable,folder:screenFolder,active:screenCapture.hostStatus(),...screenFiles.snapshot()},audio:{available:audioAvailable,folder:audioFolder,...recordings.snapshot(),share:audioExports.hostStatus(),live:liveAudio.hostStatus()},transcription:{available:audioAvailable,tools:{...transcriptionTools},...transcriptions.snapshot(),share:transcriptShares.hostStatus()},controllerUrl:runtime.controllerUrl,connection:connectionInfo,electronVersion:process.versions.electron,settingsFile:settingsStore.filename,notice,result};
 }
 function trustedSender(event){
   if(!host||host.isDestroyed()||event.sender!==host.webContents||!event.senderFrame||event.senderFrame.parent!==null)return false;
@@ -386,6 +394,7 @@ async function screenAction(action,body){
   }
 }
 async function start(){
+  assertRuntime(process.versions.electron);
   settingsStore=new SettingsStore(app.getPath('userData'));
   const loaded=await settingsStore.load();
   applySettings(loaded.settings);notice=loaded.warning;
@@ -396,6 +405,7 @@ async function start(){
   session.defaultSession.setPermissionCheckHandler(()=>false);
   session.defaultSession.setDisplayMediaRequestHandler(grantScreen);
   runtime=await startCompanion({...config,hostHttp:false,service,audioExports:audioAvailable?audioExports:null,liveAudio:audioAvailable?liveAudio:null,transcriptShares:audioAvailable?transcriptShares:null,screenCapture:screenAvailable?screenCapture:null,screenFiles:screenAvailable?screenFiles:null});
+  connectionInfo=connectionDetails(runtime.controllerUrl,config.controllerTls,currentPrivateInterfaces());
   const area=screen.getPrimaryDisplay().workArea;
   host=new BrowserWindow({
     title:'Companion Host – Local sharing controls',x:area.x+8,y:area.y+8,
@@ -447,4 +457,12 @@ app.on('before-quit',event=>{
   ipcMain.removeHandler('companion:host');ipcMain.removeHandler('companion:screen');
   Promise.allSettled([recordings.stopAll(),liveAudio.stopAll(),transcriptions.stopAll(),Promise.resolve(runtime?.close())]).finally(()=>app.quit());
 });
-app.whenReady().then(start).catch(error=>{console.error('Companion could not start: '+error.message);app.quit();});
+app.whenReady().then(start).catch(async error=>{
+  console.error('Companion could not start: '+error.message);
+  // Never keep a listener open behind an error dialog.
+  revokeAll();
+  try{await runtime?.close();}catch{}
+  runtime=null;
+  if(app.isPackaged)dialog.showErrorBox('Companion Host could not start',error.message);
+  app.quit();
+});

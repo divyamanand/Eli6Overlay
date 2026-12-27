@@ -3,6 +3,7 @@
 const { _electron }=require('playwright');
 const path=require('node:path');
 const assert=require('node:assert/strict');
+const {ELECTRON_VERSION}=require('../../companion/runtime');
 
 async function until(check,timeout=10000){
   const end=Date.now()+timeout;
@@ -15,6 +16,7 @@ async function until(check,timeout=10000){
   const executablePath=packaged||require('electron');
   const desktop=await _electron.launch({executablePath,args:packaged?[]:[path.resolve(__dirname,'../../companion/native')]});
   try{
+    assert.equal(await desktop.evaluate(()=>process.versions.electron),ELECTRON_VERSION);
     const host=await desktop.firstWindow();
     await host.getByText('Ready',{exact:true}).waitFor();
     const base=await host.getByLabel('Controller address').inputValue();

@@ -26,8 +26,8 @@ HTTPS. It does not receive a list of windows or monitors.
    heartbeat, screen lock, suspend or capture interruption stops the action.
 
 The implementation does not change Windows permission or protected-content
-settings. Electron 32's preliminary media-permission callback is restricted
-to the trusted local Start's short, single-use non-device-media request;
+settings. The Phase 11 Electron 45 preliminary display-capture permission is restricted
+to the trusted local Start's short, single-use video-only display request;
 actual display selection still requires the independent user-gesture and
 exact-display grant. Camera and microphone device permissions remain denied
 in the screen renderer. A display that cannot be identified/captured fails closed. Screen

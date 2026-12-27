@@ -25,7 +25,7 @@ jobs:
         with:
           node-version: '24'
       - name: Policy, storage and separate-process HTTP tests
-        run: node --test test/companion/session.test.js test/companion/media-files.test.js test/companion/two-process.test.js test/companion/pairing.test.js test/companion/pairing-http.test.js test/companion/transport.test.js test/companion/notes.test.js test/companion/audio.test.js test/companion/audio-exports.test.js test/companion/live-audio.test.js test/companion/transcription.test.js test/companion/transcript-transfer.test.js test/companion/screen-capture.test.js test/companion/screen-transfer.test.js test/companion/settings.test.js
+        run: node --test test/companion/session.test.js test/companion/media-files.test.js test/companion/two-process.test.js test/companion/pairing.test.js test/companion/pairing-http.test.js test/companion/transport.test.js test/companion/notes.test.js test/companion/audio.test.js test/companion/audio-exports.test.js test/companion/live-audio.test.js test/companion/transcription.test.js test/companion/transcript-transfer.test.js test/companion/screen-capture.test.js test/companion/screen-transfer.test.js test/companion/settings.test.js test/companion/runtime.test.js
   https:
     runs-on: ubuntu-latest
     timeout-minutes: 8
@@ -77,10 +77,14 @@ jobs:
         run: node test/companion/audio-helper-smoke.cjs
       - name: Install isolated native smoke dependencies
         shell: pwsh
-        run: npm install --prefix "$env:RUNNER_TEMP/companion-native" --no-save --no-package-lock electron@32.2.7 playwright@1.62.1
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          $version = node -p "require('./companion/runtime').ELECTRON_VERSION"
+          npm install --prefix "$env:RUNNER_TEMP/companion-native" --no-save --no-package-lock "electron@$version" playwright@1.62.1
       - name: Windows Electron shared notes and audio approval smoke test
         shell: pwsh
         run: |
+          $PSNativeCommandUseErrorActionPreference = $true
           $env:NODE_PATH = "$env:RUNNER_TEMP/companion-native/node_modules"
           node test/companion/native-smoke.cjs
 
@@ -122,10 +126,14 @@ jobs:
           node-version: '24'
       - name: Install isolated native desktop test dependencies
         shell: pwsh
-        run: npm install --prefix "$env:RUNNER_TEMP/companion-screen" --no-save --no-package-lock electron@32.2.7 playwright@1.62.1
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          $version = node -p "require('./companion/runtime').ELECTRON_VERSION"
+          npm install --prefix "$env:RUNNER_TEMP/companion-screen" --no-save --no-package-lock "electron@$version" playwright@1.62.1
       - name: Windows actual display capture and encoder with synthetic desktop
         shell: pwsh
         run: |
+          $PSNativeCommandUseErrorActionPreference = $true
           $env:NODE_PATH = "$env:RUNNER_TEMP/companion-screen/node_modules"
           node test/companion/native-screen-smoke.cjs
 
@@ -142,7 +150,10 @@ jobs:
           dotnet-version: '8.0.x'
       - name: Install pinned packaging and smoke dependencies
         shell: pwsh
-        run: npm install --prefix "$env:RUNNER_TEMP/companion-pack-deps" --no-save --no-package-lock electron@32.2.7 playwright@1.62.1
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          $version = node -p "require('./companion/runtime').ELECTRON_VERSION"
+          npm install --prefix "$env:RUNNER_TEMP/companion-pack-deps" --no-save --no-package-lock "electron@$version" playwright@1.62.1
       - name: Build unsigned Windows preview installer and portable ZIP
         shell: pwsh
         run: |
@@ -150,6 +161,7 @@ jobs:
       - name: Verify ZIP and run packaged host and bundled audio helper
         shell: pwsh
         run: |
+          $PSNativeCommandUseErrorActionPreference = $true
           $env:NODE_PATH = "$env:RUNNER_TEMP/companion-pack-deps/node_modules"
           $out = "$env:RUNNER_TEMP/companion-pack-out"
           Get-Content "$out/SHA256SUMS.txt" | ForEach-Object {
@@ -157,7 +169,7 @@ jobs:
             if ((Get-FileHash -LiteralPath (Join-Path $out $name) -Algorithm SHA256).Hash.ToLowerInvariant() -ne $digest) { throw "Hash mismatch: $name" }
           }
           $portable = "$env:RUNNER_TEMP/companion-portable"
-          Expand-Archive -LiteralPath "$out/CompanionHost-0.1.0-preview-win-x64.zip" -DestinationPath $portable
+          Expand-Archive -LiteralPath "$out/CompanionHost-0.1.1-preview-win-x64.zip" -DestinationPath $portable
           $env:COMPANION_TEST_EXE = "$portable/CompanionHost.exe"
           $env:COMPANION_TEST_HELPER = "$portable/resources/companion-audio-recorder/Companion.AudioRecorder.exe"
           node test/companion/audio-helper-smoke.cjs
@@ -165,26 +177,29 @@ jobs:
       - name: Install per-user preview and exercise actual installed host
         shell: pwsh
         run: |
+          $PSNativeCommandUseErrorActionPreference = $true
           $env:NODE_PATH = "$env:RUNNER_TEMP/companion-pack-deps/node_modules"
           $out = "$env:RUNNER_TEMP/companion-pack-out"
           $installed = "$env:RUNNER_TEMP/companion-installed"
           # Silent switches are used solely on this disposable hosted test runner.
-          $setup = Start-Process -FilePath "$out/CompanionHost-0.1.0-preview-win-x64-Setup.exe" -ArgumentList "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /DIR=`"$installed`"" -Wait -PassThru
+          $setup = Start-Process -FilePath "$out/CompanionHost-0.1.1-preview-win-x64-Setup.exe" -ArgumentList "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /DIR=`"$installed`"" -Wait -PassThru
           if ($setup.ExitCode -ne 0) { throw "Installer exited $($setup.ExitCode)" }
           $env:COMPANION_TEST_EXE = "$installed/CompanionHost.exe"
           $env:COMPANION_TEST_HELPER = "$installed/resources/companion-audio-recorder/Companion.AudioRecorder.exe"
           node test/companion/audio-helper-smoke.cjs
           node test/companion/native-smoke.cjs
           node test/companion/packaged-smoke.cjs
+          node test/companion/native-screen-smoke.cjs
+          node test/companion/native-https-smoke.cjs
           $uninstall = Start-Process -FilePath "$installed/unins000.exe" -ArgumentList '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART' -Wait -PassThru
           if ($uninstall.ExitCode -ne 0 -or (Test-Path "$installed/CompanionHost.exe")) { throw 'Uninstall failed' }
       - name: Publish verified preview files
         uses: actions/upload-artifact@v4
         with:
-          name: CompanionHost-windows-x64-preview
+          name: CompanionHost-0.1.1-windows-x64-preview
           path: |
-            ${{ runner.temp }}/companion-pack-out/CompanionHost-0.1.0-preview-win-x64-Setup.exe
-            ${{ runner.temp }}/companion-pack-out/CompanionHost-0.1.0-preview-win-x64.zip
+            ${{ runner.temp }}/companion-pack-out/CompanionHost-0.1.1-preview-win-x64-Setup.exe
+            ${{ runner.temp }}/companion-pack-out/CompanionHost-0.1.1-preview-win-x64.zip
             ${{ runner.temp }}/companion-pack-out/SHA256SUMS.txt
           if-no-files-found: error
           compression-level: 0

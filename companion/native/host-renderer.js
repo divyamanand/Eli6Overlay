@@ -40,6 +40,12 @@ function render(result){
   }
   $('controller-url').value=result.controllerUrl;
   $('connection-help').textContent=result.controllerUrl.startsWith('https:')?'Open this HTTPS address in the controller browser. Verify its certificate before entering the invitation.':'Local test only. For another device, use the private HTTPS setup described in the included Windows setup guide.';
+  $('connection-mode').textContent=result.connection.mode==='https'?'Private HTTPS session. The controller must independently trust the certificate.':'Local-only HTTP. No other device can connect in this mode.';
+  $('private-addresses').textContent=result.connection.addresses.length?'Private IPv4 addresses at launch: '+result.connection.addresses.join(', '):'No private IPv4 addresses found at launch.';
+  const cert=result.connection.certificate;
+  $('certificate-details').hidden=!cert;
+  $('certificate-details').textContent=cert?'Certificate expires '+cert.expiresAt+' · SHA-256 '+cert.sha256:'';
+  $('runtime-version').textContent='Electron '+result.electronVersion;
   $('settings-file').textContent=result.settingsFile;
   $('reset-preferences').disabled=captureBusy||!!t.active||d.saving;
   const indicator=$('record-indicator');
@@ -143,6 +149,7 @@ async function perform(action,body={}){
   catch(e){if(current===generation)$('feedback').textContent=e.message;}
   finally{if(current===generation)busy=false;}
 }
+$('open-setup-guide').addEventListener('click',()=>perform('open-setup-guide'));
 $('copy-controller-url').addEventListener('click',()=>perform('copy-controller-url'));
 $('reset-preferences').addEventListener('click',()=>perform('reset-preferences'));
 $('invite').addEventListener('click',()=>perform('invite'));

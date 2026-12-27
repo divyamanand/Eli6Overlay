@@ -4,15 +4,18 @@ The native host is a separate Electron application entry point, not an extension
 
 ## Development launch
 
-From a complete repository checkout with its development dependencies installed (the upstream project currently pins Electron 32.2.7):
+Phase 11 uses a separate pinned, supported Electron runtime, not the upstream
+dependency. From a checkout on Windows PowerShell:
 
-    npm exec -- electron companion/native
+    $version = node -p "require('./companion/runtime').ELECTRON_VERSION"
+    npm install --prefix "$env:TEMP/companion-dev-deps" --no-save --no-package-lock "electron@$version"
+    & "$env:TEMP/companion-dev-deps/node_modules/.bin/electron.cmd" companion/native
 
 For an approved private network using an already trusted TLS certificate (see phase 3 transport documentation):
 
-    npm exec -- electron companion/native --lan-ip PRIVATE_IP --tls-cert CERT_PEM --tls-key KEY_PEM --controller-port 8443
+    & "$env:TEMP/companion-dev-deps/node_modules/.bin/electron.cmd" companion/native --lan-ip PRIVATE_IP --tls-cert CERT_PEM --tls-key KEY_PEM --controller-port 8443
 
-This is a development demonstrator, not an installer or production-ready Electron distribution. Upgrade and security-review the upstream Electron dependency before distributing it.
+This phase was a development demonstrator; for the later unsigned Companion installer see companion-windows-preview.md. The upstream app is not distributed with the Companion Host.
 
 1. Keep the native Companion Host window visible and within the display work area. Its controller address appears under Connect your controller.
 2. Create an invitation; use the displayed controller address and invitation on the authorized controller browser. Review and approve the device and observed peer locally.
